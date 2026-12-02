@@ -8,7 +8,6 @@ import { phraseMatch, wordMatches, type PhraseMatch, type VoiceResult } from "@/
 import { useSpeakAlong } from "@/lesson/use-speak-along";
 import { useTheme } from "@/theme/tokens";
 import { Card } from "./Card";
-import { MicGlyph } from "./MicGlyph";
 import { Body, Heading, Title } from "./Typography";
 
 type PracticeRow = PracticePrompt & PhraseMatch;
@@ -76,9 +75,7 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
     return (
       <View style={[styles.askCard, { backgroundColor: theme.primaryTint }]}>
         <View style={styles.askHeader}>
-          <View style={[styles.micBadge, { backgroundColor: theme.primaryFill }]}>
-            <MicGlyph color={theme.onPrimary} size={18} />
-          </View>
+          <LineMic color={theme.primary} />
           <View style={styles.askCopy}>
             <Body style={styles.controlLabel}>Speak along in this lesson?</Body>
             <Body muted style={styles.small}>After each tone, say the line out loud. We’ll tell you how close you were. Speech stays on this iPhone.</Body>
@@ -111,9 +108,7 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
         onPress={toggle}
         style={styles.practiceToggle}
       >
-        <View style={[styles.micBadge, { backgroundColor: recording ? theme.coral : enabled ? theme.primaryFill : theme.surface }]}>
-          <MicGlyph color={recording || enabled ? theme.onPrimary : theme.textMuted} size={18} />
-        </View>
+        <LineMic color={recording ? theme.coral : enabled ? theme.primary : theme.textMuted} />
         <View style={styles.practiceText}>
           <Body style={styles.controlLabel}>Speak along</Body>
           <Body muted style={styles.small}>
@@ -242,6 +237,17 @@ function SpeakingRecap({ rows, onClose, onPauseLesson, onPlayInLesson, onRetry }
   );
 }
 
+/** A thin outline microphone, drawn from views so no icon font or native module is needed. */
+function LineMic({ color }: { color: string }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.lineMic}>
+      <View style={{ width: 9, height: 13, borderRadius: 4.5, borderWidth: 1.5, borderColor: color }} />
+      <View style={{ width: 15, height: 7, marginTop: -5, borderBottomLeftRadius: 8, borderBottomRightRadius: 8, borderWidth: 1.5, borderTopWidth: 0, borderColor: color }} />
+      <View style={{ width: 1.5, height: 3, backgroundColor: color }} />
+    </View>
+  );
+}
+
 /** How long the verdict stays on screen after the learner speaks. */
 const VERDICT_MS = 4_000;
 
@@ -335,7 +341,7 @@ const styles = StyleSheet.create({
   practiceBar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderRadius: 15, paddingHorizontal: 12, columnGap: 8 },
   practiceToggle: { flex: 1, minHeight: 53, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   practiceText: { flex: 1 },
-  micBadge: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", paddingTop: 7 },
+  lineMic: { width: 20, height: 22, alignItems: "center" },
   small: { fontSize: 12, lineHeight: 17 },
   controlLabel: { fontSize: 14, lineHeight: 21, fontWeight: "700" },
   reviewButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 4 },
