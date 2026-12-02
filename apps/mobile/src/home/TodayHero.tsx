@@ -59,7 +59,7 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
       const { pick } = hero;
       const welcome = pick.kind === "welcome";
       return (
-        <Shell colors={welcome ? GRADIENT.welcome : GRADIENT[pick.type]} accent={welcome ? MINT : undefined} type={pick.type}>
+        <Shell colors={welcome ? GRADIENT.welcome : GRADIENT[pick.type]} accent={welcome ? MINT : undefined} art={pick.type}>
           <Eyebrow label={welcome ? "Your first lesson" : "Today’s lesson"} side={welcome ? undefined : pickDateLabel(pick.date)} />
           {welcome ? (
             <View style={styles.chips} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -101,7 +101,7 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
     }
     case "fresh":
       return (
-        <Shell colors={GRADIENT.conversation} type="conversation">
+        <Shell colors={GRADIENT.conversation} art="conversation">
           <Eyebrow label="Today’s lesson" />
           <View style={styles.copy}>
             <Text style={styles.title} maxFontSizeMultiplier={1.4}>A fresh everyday conversation</Text>
@@ -117,7 +117,7 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
       return <Ready hero={hero} onPlay={() => actions.play(hero.lesson.id)} />;
     case "done":
       return (
-        <Shell colors={GRADIENT.calm}>
+        <Shell colors={GRADIENT.calm} art="rest">
           <Eyebrow label="Done for today" tick />
           <View style={styles.copyRow}>
             <View style={[styles.copy, styles.flex]}>
@@ -132,7 +132,7 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
       );
     case "capped":
       return (
-        <Shell colors={GRADIENT.calm}>
+        <Shell colors={GRADIENT.calm} art="rest">
           <Eyebrow label="See you tomorrow" tick />
           <View style={styles.copy}>
             <Text style={styles.title} maxFontSizeMultiplier={1.4}>That’s all for new lessons today</Text>
@@ -149,7 +149,8 @@ function Preparing({ hero, onPress }: { hero: Extract<HeroState, { kind: "prepar
   return (
     <PressableScale haptic="none" scaleTo={0.99} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Preparing your lesson, ${hero.progress}%. ${preparingLine(hero.status)}.`} accessibilityState={{ busy: true }} style={styles.press}>
       <LinearGradient colors={hero.welcome ? GRADIENT.welcome : GRADIENT.calm} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
-        <Eyebrow label={hero.welcome ? "Preparing your first lesson" : "Preparing your lesson"} side={`${hero.progress}%`} />
+        <CardArt kind="preparing" accent={MINT} />
+        <Eyebrow label={hero.welcome ? "Preparing your first lesson" : "Preparing your lesson"} side={`${hero.progress}% done`} />
         <Text style={styles.title} maxFontSizeMultiplier={1.4} numberOfLines={3}>{hero.title}</Text>
         <View style={styles.track}><View style={[styles.fill, { width: percentWidth(Math.max(4, hero.progress)) }]} /></View>
         <View style={styles.steps} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -177,7 +178,7 @@ function Ready({ hero, onPlay }: { hero: Extract<HeroState, { kind: "ready" }>; 
   const resumable = progressRatio(saved) != null ? saved : undefined;
   const type = hero.lesson.type === "grammar" ? "grammar" : "conversation";
   return (
-    <Shell colors={GRADIENT[type]} type={type}>
+    <Shell colors={GRADIENT[type]} art={type}>
       <Eyebrow label={resumable ? "Pick up where you stopped" : "Ready to play"} />
       <View style={styles.copyRow}>
         <View style={[styles.copy, styles.flex]}>
@@ -206,19 +207,68 @@ export function TodayHeroPlaceholder() {
   );
 }
 
-function Shell({ colors, type, accent, children }: { colors: readonly [string, string, ...string[]]; type?: "conversation" | "grammar"; accent?: string | undefined; children: React.ReactNode }) {
+type ArtKind = "conversation" | "grammar" | "preparing" | "rest";
+
+/**
+ * Quiet line artwork behind the card, drawn with plain views so it needs no
+ * images or native modules. Each state has its own motif, kept to the top right
+ * so the text stays easy to read:
+ * conversation is two overlapping voices with sound rings, grammar is stacked
+ * building blocks, preparing is ripples, and a finished day is a rising sun.
+ */
+function CardArt({ kind, accent }: { kind: ArtKind; accent: string }) {
+  const line = "rgba(255,255,255,0.14)";
+  if (kind === "conversation") {
+    return (
+      <View style={styles.art} pointerEvents="none">
+        {[150, 210, 270].map((size) => <View key={size} style={[styles.ring, { width: size, height: size, borderRadius: size / 2, right: -size / 2 + 40, top: -size / 2 + 40, borderColor: line }]} />)}
+        <View style={[styles.disc, { width: 64, height: 64, borderRadius: 32, right: 34, top: 18, backgroundColor: accent, opacity: 0.9 }]} />
+        <View style={[styles.disc, { width: 44, height: 44, borderRadius: 22, right: 6, top: 44, backgroundColor: MINT, opacity: 0.75 }]} />
+      </View>
+    );
+  }
+  if (kind === "grammar") {
+    const blocks: [number, number, number][] = [[0, 0, 0.9], [1, 0, 0.35], [1, 1, 0.6], [2, 1, 0.25], [2, 2, 0.45]];
+    return (
+      <View style={styles.art} pointerEvents="none">
+        {[180, 250].map((size) => <View key={size} style={[styles.ring, { width: size, height: size, borderRadius: 40, right: -size / 2 + 30, top: -size / 2 + 30, borderColor: line, transform: [{ rotate: "12deg" }] }]} />)}
+        {blocks.map(([x, y, opacity]) => (
+          <View key={`${x}${y}`} style={[styles.disc, { width: 24, height: 24, borderRadius: 7, right: 18 + x * 29, top: 12 + y * 29, backgroundColor: x === 0 ? accent : WHITE, opacity }]} />
+        ))}
+      </View>
+    );
+  }
+  if (kind === "preparing") {
+    return (
+      <View style={styles.art} pointerEvents="none">
+        {[70, 130, 190, 250].map((size, index) => <View key={size} style={[styles.ring, { width: size, height: size, borderRadius: size / 2, right: -size / 2 + 36, top: -size / 2 + 36, borderColor: index === 0 ? accent : line, borderWidth: index === 0 ? 2 : 1.5 }]} />)}
+        <View style={[styles.disc, { width: 14, height: 14, borderRadius: 7, right: 29, top: 29, backgroundColor: accent }]} />
+      </View>
+    );
+  }
+  return (
+    <View style={styles.art} pointerEvents="none">
+      {[0, 1].map((index) => <View key={index} style={[styles.hline, { right: 0, top: 80 + index * 10, width: 150 - index * 40, backgroundColor: line }]} />)}
+      {[120, 170].map((size) => <View key={size} style={[styles.ring, { width: size, height: size, borderRadius: size / 2, right: 10 - (size - 90) / 2, top: 75 - size / 2, borderColor: line }]} />)}
+      <View style={[styles.disc, { width: 90, height: 45, borderTopLeftRadius: 45, borderTopRightRadius: 45, right: 10, top: 30, backgroundColor: accent, opacity: 0.9 }]} />
+    </View>
+  );
+}
+
+function Shell({ colors, art, accent, children }: { colors: readonly [string, string, ...string[]]; art: ArtKind; accent?: string | undefined; children: React.ReactNode }) {
   const theme = useTheme();
-  const glow = accent ?? (type === "grammar" ? theme.mint : type === "conversation" ? theme.amber : MINT);
+  const tone = accent ?? (art === "grammar" ? theme.mint : art === "conversation" ? theme.amber : art === "rest" ? theme.amber : MINT);
   return (
     <View style={styles.press}>
       <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
-        <View style={[styles.glow, { backgroundColor: glow }]} pointerEvents="none" />
+        <CardArt kind={art} accent={tone} />
         {children}
       </LinearGradient>
     </View>
   );
 }
 
+/** The label sits in the artwork band at the top left, so the motif on the right never covers text. */
 function Eyebrow({ label, side, tick }: { label: string; side?: string | undefined; tick?: boolean }) {
   return (
     <View style={styles.topRow}>
@@ -258,9 +308,12 @@ function QuietButton({ label, onPress }: { label: string; onPress: () => void })
 const styles = StyleSheet.create({
   press: { borderRadius: 28, zIndex: 2 },
   card: { borderRadius: 28, padding: 22, gap: 16, overflow: "hidden" },
-  glow: { position: "absolute", width: 240, height: 240, borderRadius: 120, right: -90, top: -100, opacity: 0.2 },
+  art: { position: "absolute", top: 0, right: 0, width: 220, height: 200 },
+  ring: { position: "absolute", borderWidth: 1.5 },
+  disc: { position: "absolute" },
+  hline: { position: "absolute", height: 1.5, borderRadius: 1 },
   flex: { flex: 1 },
-  topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
+  topRow: { minHeight: 58, maxWidth: "60%", gap: 2 },
   eyebrow: { color: MINT, fontSize: 14, lineHeight: 18, fontWeight: "800" },
   side: { color: SOFT, fontSize: 13, lineHeight: 16, fontWeight: "700" },
   chips: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
