@@ -213,19 +213,27 @@ export function useAnswerChecks(player: AudioPlayer, lessonId: string, plan: Ans
     };
   }, [player]);
 
+  const disable = useCallback((resumeLesson = true) => {
+    const id = session.current;
+    session.current = null;
+    setRecording(null);
+    setPartial("");
+    setFeedbackPlaying(false);
+    setState("off");
+    if (!native || !id) return;
+    if (!resumeLesson) {
+      void native.stop(id).catch(() => undefined);
+      return;
+    }
+    // Let the lesson continue if the learner switches off while feedback plays.
+    void Promise.resolve(native.cancelFeedback?.(id, true)).catch(() => undefined)
+      .then(() => native.stop(id)).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     allowedHere.current = allowed;
-    const id = session.current;
-    if (allowed || !id || !native) return;
-    session.current = null;
-    void native.stop(id).catch(() => undefined).finally(() => {
-      if (mounted.current && !session.current) {
-        setRecording(null);
-        setFeedbackPlaying(false);
-        setState("off");
-      }
-    });
-  }, [allowed]);
+    if (!allowed && session.current) disable(false);
+  }, [allowed, disable]);
 
   const isArmed = useCallback(() => session.current !== null, []);
   const rewind = useCallback((ids: readonly string[]) => {
@@ -326,26 +334,10 @@ export function useAnswerChecks(player: AudioPlayer, lessonId: string, plan: Ans
     );
   };
 
-  const toggle = () => {
-    if (!native || starting.current) return;
-    if (session.current) {
-      const id = session.current;
-      session.current = null;
-      setRecording(null);
-      setFeedbackPlaying(false);
-      setState("off");
-      // Turning checking off during a narrator line should resume the lesson.
-      void Promise.resolve(native.cancelFeedback?.(id, true)).catch(() => undefined)
-        .then(() => native.stop(id)).catch(() => undefined);
-      return;
-    }
-    enable();
-  };
-
   return {
     available: Boolean(native && allowed && plan && (loaded || state !== "off")),
     state,
-    toggle,
+    disable,
     enable,
     isArmed,
     rewind,

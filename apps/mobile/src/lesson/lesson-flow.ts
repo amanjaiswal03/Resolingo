@@ -1,8 +1,12 @@
-import type { LessonStatus } from "@resolingo/shared";
+import { speakerLabel, type LessonSegment, type LessonStatus, type SpeakerNames } from "@resolingo/shared";
 import type { PhraseMatch, VoiceResult } from "./phrase-match";
 
 export type StepState = "done" | "active" | "todo";
 export type GenerationStep = { label: string; state: StepState };
+
+export function transcriptSpeakerLabel(speaker: LessonSegment["speaker"], names: SpeakerNames): string {
+  return speaker === "teacher" ? "Narrator" : speakerLabel(speaker, names);
+}
 
 /**
  * The stages a new lesson passes through, as a short checklist the learner can

@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { answerModels, type AnswerPlan, type PracticePrompt } from "@/lesson/answer-windows";
 import { newlyGraded, turnHeadline } from "@/lesson/lesson-flow";
 import { phraseMatch, wordMatches, type PhraseMatch, type VoiceResult } from "@/lesson/phrase-match";
-import { useSpeakAlong } from "@/lesson/use-speak-along";
 import { useTheme } from "@/theme/tokens";
 import { Card } from "./Card";
 import { Body, Heading, Title } from "./Typography";
@@ -27,8 +26,6 @@ type Props = {
   recording: boolean;
   results: Record<string, VoiceResult>;
   onToggle: () => void;
-  /** Turns checking on without the explainer alert. */
-  onEnable: () => void;
   /** Opens the recap each time this number changes, for the end-of-lesson card. */
   recapToken?: number;
   onPauseLesson: () => void;
@@ -36,84 +33,44 @@ type Props = {
   onRetry: (segmentId: string, onReady: () => void) => void;
 };
 
-export function SpeakingPractice({ plan, state, available, recording, results, onToggle, onEnable, recapToken = 0, onPauseLesson, onPlayInLesson, onRetry }: Props) {
+export function SpeakingPractice({ plan, state, available, recording, results, onToggle, recapToken = 0, onPauseLesson, onPlayInLesson, onRetry }: Props) {
   const theme = useTheme();
   const [showRecap, setShowRecap] = useState(false);
-  const speakAlong = useSpeakAlong();
-  const autoArmed = useRef(false);
   const seenRecap = useRef(recapToken);
   useEffect(() => {
     if (recapToken === seenRecap.current) return;
     seenRecap.current = recapToken;
     setShowRecap(true);
   }, [recapToken]);
-  // Someone who chose to speak along gets the microphone ready as each lesson opens.
-  useEffect(() => {
-    if (autoArmed.current || !available || state !== "off" || speakAlong.choice !== "on") return;
-    autoArmed.current = true;
-    onEnable();
-  }, [available, onEnable, speakAlong.choice, state]);
   const rows = useMemo(() => plan.windows.flatMap((prompt) => {
     const result = results[prompt.id];
     return result ? [{ ...prompt, ...phraseMatch(answerModels(prompt), result, plan.language) }] : [];
   }).sort((left, right) => feedback[left.level].order - feedback[right.level].order), [plan, results]);
-  const enabled = state === "on";
-  const starting = state === "starting";
+  const enabled = available && state === "on";
+  const starting = available && state === "starting";
+  const listening = enabled && recording;
   const close = () => setShowRecap(false);
-  const toggle = () => {
-    if (enabled) {
-      speakAlong.remember("off");
-      onToggle();
-      return;
-    }
-    speakAlong.remember("on");
-    onEnable();
-  };
-  const askFirst = available && state === "off" && speakAlong.loaded && speakAlong.choice === null && Object.keys(results).length === 0;
-
-  if (askFirst) {
-    return (
-      <View style={[styles.askCard, { backgroundColor: theme.primaryTint }]}>
-        <View style={styles.askHeader}>
-          <LineMic color={theme.primary} />
-          <View style={styles.askCopy}>
-            <Body style={styles.controlLabel}>Speak along in this lesson?</Body>
-            <Body muted style={styles.small}>After each tone, say the line out loud. We’ll tell you how close you were. Speech stays on this iPhone.</Body>
-          </View>
-        </View>
-        <View style={styles.askActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityHint="Turns on the microphone for speaking turns"
-            onPress={() => { speakAlong.remember("on"); onEnable(); }}
-            style={({ pressed }) => [styles.askPrimary, { backgroundColor: pressed ? theme.primaryPressed : theme.primaryFill }]}
-          >
-            <Body style={[styles.controlLabel, { color: theme.onPrimary }]}>Turn on mic</Body>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityHint="Keeps listening without the microphone" onPress={() => speakAlong.remember("off")} style={styles.askSecondary}>
-            <Body style={[styles.controlLabel, { color: theme.primary }]}>Just listen</Body>
-          </Pressable>
-        </View>
-      </View>
-    );
-  }
 
   return (
     <View style={[styles.practiceBar, { backgroundColor: theme.surfaceMuted }]}>
       <Pressable
         accessibilityRole="switch"
         accessibilityLabel="Speak along"
+        accessibilityHint="Get optional feedback on spoken answers"
         accessibilityState={{ checked: enabled, disabled: starting || !available, busy: starting }}
         disabled={starting || !available}
-        onPress={toggle}
+        onPress={onToggle}
         style={styles.practiceToggle}
       >
-        <LineMic color={recording ? theme.coral : enabled ? theme.primary : theme.textMuted} />
+        <LineMic color={listening ? theme.coral : enabled ? theme.primary : theme.textMuted} />
         <View style={styles.practiceText}>
           <Body style={styles.controlLabel}>Speak along</Body>
           <Body muted style={styles.small}>
-            {recording ? "Listening now" : enabled ? "On · Speak at the tone" : starting ? "Setting up speech…" : "Off · Tap to get feedback on your speaking"}
+            {listening ? "Listening now" : enabled ? "Speak at the tone" : starting ? "Setting up speech…" : "Optional answer feedback"}
           </Body>
+        </View>
+        <View accessibilityElementsHidden style={[styles.practiceState, { backgroundColor: enabled ? theme.primaryTint : theme.surface }]}>
+          <Body style={[styles.small, { color: enabled ? theme.primary : theme.textMuted }]}>{starting ? "…" : enabled ? "On" : "Off"}</Body>
         </View>
       </Pressable>
       {rows.length ? (
@@ -257,21 +214,24 @@ const VERDICT_MS = 4_000;
  */
 export function useCurrentTurn(plan: AnswerPlan | null, recordingId: string | null, results: Record<string, VoiceResult>) {
   const previous = useRef(results);
-  const [graded, setGraded] = useState<string | null>(null);
+  const [graded, setGraded] = useState<{ id: string } | null>(null);
   useEffect(() => {
     const id = newlyGraded(previous.current, results);
     previous.current = results;
-    if (!id) return;
-    setGraded(id);
-    const timer = setTimeout(() => setGraded((current) => current === id ? null : current), VERDICT_MS);
-    return () => clearTimeout(timer);
+    if (id) setGraded({ id });
   }, [results]);
+  // Only a new verdict replaces this timer. Mic and checking updates must leave it running.
+  useEffect(() => {
+    if (!graded) return;
+    const timer = setTimeout(() => setGraded((current) => current === graded ? null : current), VERDICT_MS);
+    return () => clearTimeout(timer);
+  }, [graded]);
   if (!plan) return null;
   const listeningTo = recordingId ? plan.windows.find((prompt) => prompt.id === recordingId) : undefined;
   if (listeningTo) return { prompt: listeningTo, phase: "listening" as const };
-  const result = graded ? results[graded] : undefined;
-  const prompt = graded ? plan.windows.find((window) => window.id === graded) : undefined;
-  if (!prompt || !result) return null;
+  const result = graded ? results[graded.id] : undefined;
+  const prompt = graded ? plan.windows.find((window) => window.id === graded.id) : undefined;
+  if (!prompt || !result || result.verdict === "checking") return null;
   return { prompt, phase: "graded" as const, match: phraseMatch(answerModels(prompt), result, plan.language) };
 }
 
@@ -327,12 +287,6 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
 }
 
 const styles = StyleSheet.create({
-  askCard: { borderRadius: 18, padding: 14, gap: 12 },
-  askHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
-  askCopy: { flex: 1, gap: 2 },
-  askActions: { flexDirection: "row", alignItems: "center", gap: 12 },
-  askPrimary: { minHeight: 44, borderRadius: 14, paddingHorizontal: 18, alignItems: "center", justifyContent: "center" },
-  askSecondary: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
   turnCard: { borderRadius: 18, borderWidth: 2, padding: 14, gap: 6 },
   turnHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
   liveDot: { width: 10, height: 10, borderRadius: 5 },
@@ -343,6 +297,7 @@ const styles = StyleSheet.create({
   practiceBar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderRadius: 15, paddingHorizontal: 12, columnGap: 8 },
   practiceToggle: { flex: 1, minHeight: 53, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   practiceText: { flex: 1 },
+  practiceState: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
   lineMic: { width: 20, height: 22, alignItems: "center" },
   small: { fontSize: 12, lineHeight: 17 },
   controlLabel: { fontSize: 14, lineHeight: 21, fontWeight: "700" },

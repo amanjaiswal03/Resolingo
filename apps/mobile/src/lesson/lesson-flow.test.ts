@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { generationSteps, newlyGraded, parseSpeakAlong, practiceSummary, summaryLine, turnHeadline } from "./lesson-flow";
+import { generationSteps, newlyGraded, parseSpeakAlong, practiceSummary, summaryLine, transcriptSpeakerLabel, turnHeadline } from "./lesson-flow";
+
+it("labels spoken instruction as Narrator and keeps the dialogue speakers' names", () => {
+  const names = { teacher: "Mira", speakerA: "Lukas", speakerB: "Anna" };
+  expect(transcriptSpeakerLabel("teacher", names)).toBe("Narrator");
+  expect(transcriptSpeakerLabel("speakerA", names)).toBe("Lukas");
+  expect(transcriptSpeakerLabel("speakerB", names)).toBe("Anna");
+});
 
 describe("generationSteps", () => {
   it("marks the current stage active and earlier ones done", () => {
