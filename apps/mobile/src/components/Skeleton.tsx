@@ -68,18 +68,10 @@ export function TodaySkeleton() {
   return (
     <SkeletonScreen label="Loading today">
       <View style={styles.header}>
-        <SkeletonBlock width="45%" height={16} />
-        <SkeletonBlock width="85%" height={32} radius={10} />
-        <SkeletonBlock width="55%" height={14} />
+        <SkeletonBlock width="70%" height={32} radius={10} />
       </View>
-      <SkeletonBlock height={220} radius={26} />
-      <SkeletonBlock width="35%" height={12} />
-      <View style={styles.tiles}>
-        <SkeletonBlock height={176} radius={24} style={styles.tile} />
-        <SkeletonBlock height={176} radius={24} style={styles.tile} />
-      </View>
-      <SkeletonLessonRow />
-      <SkeletonLessonRow />
+      <SkeletonBlock height={300} radius={28} />
+      <SkeletonBlock height={56} radius={22} />
     </SkeletonScreen>
   );
 }
