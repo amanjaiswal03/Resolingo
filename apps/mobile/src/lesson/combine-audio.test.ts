@@ -52,4 +52,11 @@ describe("join lesson audio", () => {
   it("refuses to mix wav and mp3", () => {
     expect(joinAudio([wav(80), mp3Frame()])).toBeNull();
   });
+
+  it("refuses to join WAV and MP3 clips so each clip plays on its own", () => {
+    const mp3 = new Uint8Array(417 * 4);
+    for (let index = 0; index < 4; index += 1) mp3.set(mp3Frame(), index * 417);
+    expect(joinAudio([wav(8000), mp3, wav(4000)])).toBeNull();
+    expect(joinAudio([mp3, wav(8000)])).toBeNull();
+  });
 });
