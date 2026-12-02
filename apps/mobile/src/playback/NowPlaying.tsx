@@ -224,7 +224,7 @@ function NowPlayingSession({ lessonId }: { lessonId: string }) {
           <GestureDetector gesture={playerPan}>
             <View>
               {resolved ? (
-                <LessonPlayer lesson={resolved} mode={presented} onOpen={() => glideTo(true)} onComplete={() => void complete()} onStart={started} onSegmentChange={setActiveSegmentId} jumpTo={jumpTo} allowAnswerChecks={segments[0] !== "say"} savedProgress={progress[lessonId]} onProgress={saveProgress} />
+                <LessonPlayer lesson={resolved} mode={presented} onOpen={() => glideTo(true)} onComplete={() => void complete()} onStart={started} onSegmentChange={setActiveSegmentId} onDone={close} jumpTo={jumpTo} allowAnswerChecks={segments[0] !== "say"} savedProgress={progress[lessonId]} onProgress={saveProgress} />
               ) : presented === "full" ? (
                 <View pointerEvents="none" style={[styles.player, { backgroundColor: theme.surface, borderColor: theme.border, paddingBottom: Math.max(16, insets.bottom + 8) }]}>
                   <View style={styles.scrubber}><View style={[styles.track, { backgroundColor: theme.surfaceMuted }]} /></View>

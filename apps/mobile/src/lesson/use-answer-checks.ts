@@ -306,10 +306,15 @@ export function useAnswerChecks(player: AudioPlayer, lessonId: string, plan: Ans
     }
   };
 
-  const enable = (onEnabled?: () => void) => {
+  /** `confirm: false` skips the explainer when the learner already chose to speak along. */
+  const enable = (onEnabled?: () => void, options?: { confirm?: boolean }) => {
     if (!native || !plan || !loaded || !allowedHere.current || starting.current) return;
     if (session.current) {
       onEnabled?.();
+      return;
+    }
+    if (options?.confirm === false) {
+      void start(plan, onEnabled);
       return;
     }
     Alert.alert(

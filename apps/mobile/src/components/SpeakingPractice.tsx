@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AnswerPlan, PracticePrompt } from "@/lesson/answer-windows";
-import { phraseMatch, type PhraseMatch, type VoiceResult } from "@/lesson/phrase-match";
+import { newlyGraded, turnHeadline } from "@/lesson/lesson-flow";
+import { phraseMatch, wordMatches, type PhraseMatch, type VoiceResult } from "@/lesson/phrase-match";
+import { useSpeakAlong } from "@/lesson/use-speak-along";
 import { useTheme } from "@/theme/tokens";
 import { Card } from "./Card";
 import { Body, Heading, Title } from "./Typography";
@@ -23,18 +25,34 @@ type Props = {
   state: "off" | "starting" | "on";
   available: boolean;
   recording: boolean;
-  partial?: string;
   results: Record<string, VoiceResult>;
   onToggle: () => void;
-  onSkip?: () => void;
+  /** Turns checking on without the explainer alert. */
+  onEnable: () => void;
+  /** Opens the recap each time this number changes, for the end-of-lesson card. */
+  recapToken?: number;
   onPauseLesson: () => void;
   onPlayInLesson: (segmentId: string) => void;
   onRetry: (segmentId: string, onReady: () => void) => void;
 };
 
-export function SpeakingPractice({ plan, state, available, recording, partial, results, onToggle, onSkip, onPauseLesson, onPlayInLesson, onRetry }: Props) {
+export function SpeakingPractice({ plan, state, available, recording, results, onToggle, onEnable, recapToken = 0, onPauseLesson, onPlayInLesson, onRetry }: Props) {
   const theme = useTheme();
   const [showRecap, setShowRecap] = useState(false);
+  const speakAlong = useSpeakAlong();
+  const autoArmed = useRef(false);
+  const seenRecap = useRef(recapToken);
+  useEffect(() => {
+    if (recapToken === seenRecap.current) return;
+    seenRecap.current = recapToken;
+    setShowRecap(true);
+  }, [recapToken]);
+  // Someone who chose to speak along gets the microphone ready as each lesson opens.
+  useEffect(() => {
+    if (autoArmed.current || !available || state !== "off" || speakAlong.choice !== "on") return;
+    autoArmed.current = true;
+    onEnable();
+  }, [available, onEnable, speakAlong.choice, state]);
   const rows = useMemo(() => plan.windows.flatMap((prompt) => {
     const result = results[prompt.id];
     return result ? [{ ...prompt, ...phraseMatch(prompt.expected, result, plan.language) }] : [];
@@ -42,31 +60,59 @@ export function SpeakingPractice({ plan, state, available, recording, partial, r
   const enabled = state === "on";
   const starting = state === "starting";
   const close = () => setShowRecap(false);
+  const toggle = () => {
+    if (enabled) {
+      speakAlong.remember("off");
+      onToggle();
+      return;
+    }
+    speakAlong.remember("on");
+    onEnable();
+  };
+  const askFirst = available && state === "off" && speakAlong.loaded && speakAlong.choice === null && Object.keys(results).length === 0;
+
+  if (askFirst) {
+    return (
+      <View style={[styles.askCard, { backgroundColor: theme.primaryTint }]}>
+        <View style={styles.askCopy}>
+          <Body style={styles.controlLabel}>Speak along in this lesson?</Body>
+          <Body muted style={styles.small}>After each tone, say the line out loud. We’ll tell you how close you were. Speech stays on this iPhone.</Body>
+        </View>
+        <View style={styles.askActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint="Turns on the microphone for speaking turns"
+            onPress={() => { speakAlong.remember("on"); onEnable(); }}
+            style={({ pressed }) => [styles.askPrimary, { backgroundColor: pressed ? theme.primaryPressed : theme.primaryFill }]}
+          >
+            <Body style={[styles.controlLabel, { color: theme.onPrimary }]}>Turn on mic</Body>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityHint="Keeps listening without the microphone" onPress={() => speakAlong.remember("off")} style={styles.askSecondary}>
+            <Body style={[styles.controlLabel, { color: theme.primary }]}>Just listen</Body>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.practiceBar, { backgroundColor: theme.surfaceMuted }]}>
       <Pressable
         accessibilityRole="switch"
-        accessibilityLabel="Check my answers"
+        accessibilityLabel="Speak along"
         accessibilityState={{ checked: enabled, disabled: starting || !available, busy: starting }}
         disabled={starting || !available}
-        onPress={onToggle}
+        onPress={toggle}
         style={styles.practiceToggle}
       >
         <View style={[styles.stateDot, { backgroundColor: recording ? theme.brand : enabled ? theme.primary : theme.textMuted }]} />
         <View style={styles.practiceText}>
-          <Body style={styles.controlLabel}>Check my answers</Body>
+          <Body style={styles.controlLabel}>Speak along</Body>
           <Body muted style={styles.small}>
-            {recording ? "Listening now" : enabled ? "On · Speak at the tone" : starting ? "Setting up speech…" : "Off · Optional speaking practice"}
+            {recording ? "Listening now" : enabled ? "On · Speak at the tone" : starting ? "Setting up speech…" : "Off · Tap to get feedback on your speaking"}
           </Body>
-          {recording && partial ? <Body style={styles.small} numberOfLines={2}>{partial}</Body> : null}
         </View>
       </Pressable>
-      {recording && onSkip ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Skip this answer" onPress={onSkip} style={styles.reviewButton}>
-          <Body style={[styles.controlLabel, { color: theme.primary }]}>Skip</Body>
-        </Pressable>
-      ) : null}
       {rows.length ? (
         <Pressable accessibilityRole="button" accessibilityLabel={`Review ${rows.length} speaking prompts`} onPress={() => setShowRecap(true)} style={styles.reviewButton}>
           <Body style={[styles.controlLabel, { color: theme.primary }]}>Review</Body>
@@ -188,7 +234,92 @@ function SpeakingRecap({ rows, onClose, onPauseLesson, onPlayInLesson, onRetry }
   );
 }
 
+/** How long the verdict stays on screen after the learner speaks. */
+const VERDICT_MS = 4_000;
+
+/**
+ * The prompt the learner is answering right now, or the one that was just graded.
+ * Drives the "Your turn" card so feedback shows the moment they finish speaking.
+ */
+export function useCurrentTurn(plan: AnswerPlan | null, recordingId: string | null, results: Record<string, VoiceResult>) {
+  const previous = useRef(results);
+  const [graded, setGraded] = useState<string | null>(null);
+  useEffect(() => {
+    const id = newlyGraded(previous.current, results);
+    previous.current = results;
+    if (!id) return;
+    setGraded(id);
+    const timer = setTimeout(() => setGraded((current) => current === id ? null : current), VERDICT_MS);
+    return () => clearTimeout(timer);
+  }, [results]);
+  if (!plan) return null;
+  const listeningTo = recordingId ? plan.windows.find((prompt) => prompt.id === recordingId) : undefined;
+  if (listeningTo) return { prompt: listeningTo, phase: "listening" as const };
+  const result = graded ? results[graded] : undefined;
+  const prompt = graded ? plan.windows.find((window) => window.id === graded) : undefined;
+  if (!prompt || !result) return null;
+  return { prompt, phase: "graded" as const, match: phraseMatch(prompt.expected, result, plan.language) };
+}
+
+export type CurrentTurn = NonNullable<ReturnType<typeof useCurrentTurn>>;
+
+/**
+ * A large card for the speaking moment: what to say while the mic listens,
+ * then how close the learner was, with each model word marked heard or missed.
+ * The target line is hidden while listening so the cue still tests recall.
+ */
+export function YourTurnCard({ turn, language, partial, onSkip }: { turn: CurrentTurn; language: AnswerPlan["language"]; partial?: string | undefined; onSkip?: (() => void) | undefined }) {
+  const theme = useTheme();
+  if (turn.phase === "listening") {
+    return (
+      <View accessibilityLiveRegion="polite" style={[styles.turnCard, { backgroundColor: theme.primaryTint, borderColor: theme.brand }]}>
+        <View style={styles.turnHeader}>
+          <View style={[styles.liveDot, { backgroundColor: theme.coral }]} />
+          <Body style={[styles.turnEyebrow, { color: theme.primary }]}>YOUR TURN · SPEAK NOW</Body>
+          {onSkip ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Skip this answer" onPress={onSkip} hitSlop={8} style={styles.turnSkip}>
+              <Body style={[styles.controlLabel, { color: theme.primary }]}>Skip</Body>
+            </Pressable>
+          ) : null}
+        </View>
+        <Heading style={styles.turnPrompt}>{turn.prompt.translation ? `Say “${turn.prompt.translation}”` : "Say the line you just heard"}</Heading>
+        <Body muted numberOfLines={2} style={styles.small}>{partial ? partial : "Listening…"}</Body>
+      </View>
+    );
+  }
+  const { level, heard } = turn.match;
+  const tone = level === "matched" ? theme.successFill : level === "close" ? theme.amber : level === "retry" ? theme.coral : theme.surfaceMuted;
+  const words = heard && level !== "matched" ? wordMatches(turn.prompt.expected, heard, language) : null;
+  return (
+    <View accessibilityLiveRegion="polite" style={[styles.turnCard, { backgroundColor: theme.surface, borderColor: tone }]}>
+      <View style={[styles.badge, { backgroundColor: tone }]}>
+        <Body style={[styles.badgeLabel, { color: tone === theme.surfaceMuted ? theme.text : theme.navy }]}>{turnHeadline(level)}</Body>
+      </View>
+      <Body style={styles.turnModel}>
+        {words
+          ? words.map((word, index) => (
+            <Body key={index} style={[styles.turnModel, word.matched ? null : { color: theme.danger, textDecorationLine: "underline" }]}>{index ? " " : ""}{word.text}</Body>
+          ))
+          : turn.prompt.expected}
+      </Body>
+      {heard && level !== "matched" ? <Body muted style={styles.small}>We heard “{heard}”</Body> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  askCard: { borderRadius: 18, padding: 14, gap: 12 },
+  askCopy: { gap: 2 },
+  askActions: { flexDirection: "row", alignItems: "center", gap: 12 },
+  askPrimary: { minHeight: 44, borderRadius: 14, paddingHorizontal: 18, alignItems: "center", justifyContent: "center" },
+  askSecondary: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
+  turnCard: { borderRadius: 18, borderWidth: 2, padding: 14, gap: 6 },
+  turnHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  liveDot: { width: 10, height: 10, borderRadius: 5 },
+  turnEyebrow: { flex: 1, fontSize: 12, lineHeight: 16, fontWeight: "800", letterSpacing: 0.6 },
+  turnSkip: { minHeight: 32, justifyContent: "center" },
+  turnPrompt: { fontSize: 19, lineHeight: 25 },
+  turnModel: { fontSize: 19, lineHeight: 26, fontWeight: "700" },
   practiceBar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderRadius: 15, paddingHorizontal: 12, columnGap: 8 },
   practiceToggle: { flex: 1, minHeight: 53, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   practiceText: { flex: 1 },
