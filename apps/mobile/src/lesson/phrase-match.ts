@@ -45,8 +45,9 @@ export function gradePhrase(expected: string, heard: string, language: LanguageI
   const model = contentTokens(expected, language, "expected");
   const actual = contentTokens(heard, language, "heard");
   if (!model.length || !actual.length) return { level: "unclear", score: 0, clip: "unclear" };
-  const matched = scriptOf(language) === "words" ? fuzzyLcs(model, actual) : charactersMatched(model.join(""), actual.join(""));
-  const score = matched / Math.max(model.length, actual.length);
+  const { matched, score } = scriptOf(language) === "words"
+    ? bestAttempt(model, actual)
+    : scored(charactersMatched(model.join(""), actual.join("")), model.length, actual.length);
   const level = score >= MATCH_SCORE ? "matched" : score >= CLOSE_SCORE ? "close" : "retry";
   const wordBased = scriptOf(language) === "words";
   return {
@@ -172,6 +173,27 @@ function tokenize(text: string, language: LanguageId): string[] {
 
 function normalize(text: string, language: LanguageId): string {
   return text.normalize("NFKC").toLocaleLowerCase(language).normalize("NFD").replace(/\p{M}+/gu, "");
+}
+
+function scored(matched: number, modelLength: number, heardLength: number) {
+  return { matched, score: matched / Math.max(modelLength, heardLength) };
+}
+
+/**
+ * Learners stutter, restart a phrase after a pause, or correct themselves.
+ * Grade without repeated words, and against the last fresh start, so the
+ * extra words of an attempt that was abandoned do not count against them.
+ */
+function bestAttempt(model: string[], heard: string[]): { matched: number; score: number } {
+  const spoken = heard.filter((token, index) => index === 0 || !tokensClose(token, heard[index - 1]!));
+  let best = scored(fuzzyLcs(model, spoken), model.length, spoken.length);
+  for (let start = 1; start < spoken.length; start += 1) {
+    if (!tokensClose(model[0]!, spoken[start]!)) continue;
+    const attempt = spoken.slice(start);
+    const grade = scored(fuzzyLcs(model, attempt), model.length, attempt.length);
+    if (grade.score > best.score) best = grade;
+  }
+  return best;
 }
 
 function fuzzyLcs(model: string[], actual: string[]): number {

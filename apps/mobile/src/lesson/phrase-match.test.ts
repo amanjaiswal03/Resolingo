@@ -28,6 +28,18 @@ describe("phrase match", () => {
     expect(phraseMatch("Ja.", { verdict: "unclear" }, "de-DE")).toEqual({ level: "unclear" });
   });
 
+  it("forgives a stutter or a phrase started over after a pause", () => {
+    expect(gradePhrase("Ich möchte einen Kaffee, bitte.", "ich ich möchte einen Kaffee bitte", "de-DE").level).toBe("matched");
+    expect(gradePhrase(
+      "I would like a coffee with milk please",
+      "I would like I would like a coffee with milk please",
+      "en-US",
+    ).level).toBe("matched");
+    // An abandoned start that never names the right words still does not pass.
+    expect(gradePhrase("I would like a coffee with milk please", "I would I would", "en-US").level).toBe("retry");
+    expect(gradePhrase("one two three four", "five six one two", "en-US").level).toBe("retry");
+  });
+
   it("compares characters for Japanese, Chinese, and Thai", () => {
     expect(phraseMatch("すみません。", { verdict: "compare", heard: "すみ ません" }, "ja-JP").level).toBe("matched");
     expect(gradePhrase("谢谢", "谢", "zh-TW").level).not.toBe("matched");
