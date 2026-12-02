@@ -48,8 +48,3 @@ export function countsTowardCap(lesson: Pick<Lesson, "plan">): boolean {
 }
 
 export const typeLabel = { conversation: "Conversation", grammar: "Grammar" } as const;
-
-/** The featured card stays until the learner starts today's lesson. After that, the lesson uses the normal cards. */
-export function showPickCard(state: PickCardState): boolean {
-  return state.kind === "planned" || state.kind === "blocked";
-}
