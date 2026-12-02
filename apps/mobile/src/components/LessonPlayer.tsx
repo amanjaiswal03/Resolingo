@@ -9,7 +9,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { lessonDisplayText, type Lesson } from "@resolingo/shared";
 import { cuesRewoundTo } from "@/lesson/answer-attempts";
-import { answerPlan } from "@/lesson/answer-windows";
+import { answerModels, answerPlan } from "@/lesson/answer-windows";
 import { percentWidth } from "@/lesson/navigation";
 import { joinLessonAudio } from "@/lesson/join-lesson-audio";
 import { stopOwnedPlayer } from "@/lesson/player-lifecycle";
@@ -160,7 +160,7 @@ export function LessonPlayer({
 		checks?.windows.length ?? 0,
 		(checks?.windows ?? []).flatMap((prompt) => {
 			const result = results[prompt.id];
-			return result ? [phraseMatch(prompt.expected, result, checks!.language).level] : [];
+			return result ? [phraseMatch(answerModels(prompt), result, checks!.language).level] : [];
 		}),
 	), [checks, results]);
 	const playing = status.playing || feedbackPlaying;

@@ -8,7 +8,7 @@ import { Alert, Platform } from "react-native";
 import { api, type LessonVoiceClips } from "@/services/api";
 import { shouldFinishEarly } from "./answer-endpoint";
 import { clearAttemptsFrom, reduceAnswerAttempts, type AnswerAttemptEvent } from "./answer-attempts";
-import type { AnswerPlan, AnswerWindow } from "./answer-windows";
+import { answerModels, type AnswerPlan, type AnswerWindow } from "./answer-windows";
 import { decideAttempt, gradeBest, type VoiceResult, type VoiceVerdict } from "./phrase-match";
 
 type AnswerEvent = { sessionId: string; id: string; captureId?: string; verdict: VoiceVerdict; heard?: string };
@@ -100,8 +100,9 @@ export function useAnswerChecks(player: AudioPlayer, lessonId: string, plan: Ans
     const grade = native?.addListener("onGrade", (event) => {
       if (session.current !== event.sessionId || !event.captureId) return;
       const plan = planRef.current;
-      const expected = plan?.windows.find(({ id }) => id === event.id)?.expected;
-      if (!plan || !expected) return;
+      const prompt = plan?.windows.find(({ id }) => id === event.id);
+      if (!plan || !prompt?.expected) return;
+      const expected = answerModels(prompt);
       clearPending(event.id);
       const decision = decideAttempt({
         expected,
@@ -120,8 +121,9 @@ export function useAnswerChecks(player: AudioPlayer, lessonId: string, plan: Ans
     const partials = native?.addListener("onPartial", (event) => {
       if (session.current !== event.sessionId || !event.captureId || finishingEarly.current) return;
       const plan = planRef.current;
-      const expected = plan?.windows.find(({ id }) => id === event.id)?.expected;
-      if (!plan || !expected) return;
+      const prompt = plan?.windows.find(({ id }) => id === event.id);
+      if (!plan || !prompt?.expected) return;
+      const expected = answerModels(prompt);
       const heard = event.heard?.trim() ?? "";
       setPartial(heard);
       const grade = gradeBest(expected, [heard, event.alternate ?? ""], plan.language);

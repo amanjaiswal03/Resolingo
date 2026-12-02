@@ -2,7 +2,20 @@ import type { LanguageId } from "@resolingo/shared";
 
 export type VoiceVerdict = "recalled" | "compare" | "unclear" | "skipped";
 export type VoiceResult = { verdict: VoiceVerdict | "checking"; heard?: string };
-export type PhraseMatch = { level: "matched" | "close" | "retry" | "unclear" | "skipped" | "checking"; heard?: string; detail?: string };
+export type PhraseMatch = {
+  level: "matched" | "close" | "retry" | "unclear" | "skipped" | "checking";
+  heard?: string;
+  detail?: string;
+  /** The correct wording the answer was closest to: the model line or an accepted alternative. */
+  model?: string;
+};
+/** The model line, then other wordings that also count as correct. */
+export type ExpectedAnswer = string | readonly string[];
+
+function modelsOf(expected: ExpectedAnswer): string[] {
+  const list = typeof expected === "string" ? [expected] : [...expected];
+  return list.map((item) => item.trim()).filter(Boolean);
+}
 export type FeedbackClip = "recalled" | "compare" | "unclear" | "skipped";
 
 const FILLERS = new Set(["um", "uh", "er", "ah", "eh", "ahm", "hmm", "hm", "erm", "mhm", "euh"]);
@@ -45,8 +58,9 @@ export function gradePhrase(expected: string, heard: string, language: LanguageI
   const model = contentTokens(expected, language, "expected");
   const actual = contentTokens(heard, language, "heard");
   if (!model.length || !actual.length) return { level: "unclear", score: 0, clip: "unclear" };
-  const matched = scriptOf(language) === "words" ? fuzzyLcs(model, actual) : charactersMatched(model.join(""), actual.join(""));
-  const score = matched / Math.max(model.length, actual.length);
+  const { matched, score } = scriptOf(language) === "words"
+    ? bestAttempt(model, actual)
+    : scored(charactersMatched(model.join(""), actual.join("")), model.length, actual.length);
   const level = score >= MATCH_SCORE ? "matched" : score >= CLOSE_SCORE ? "close" : "retry";
   const wordBased = scriptOf(language) === "words";
   return {
@@ -59,15 +73,18 @@ export function gradePhrase(expected: string, heard: string, language: LanguageI
 }
 
 /** Grade every candidate and keep the one that scores highest. */
-export function gradeBest(expected: string, heardOptions: readonly string[], language: LanguageId): PhraseMatch & { score: number; clip: FeedbackClip } {
+export function gradeBest(expected: ExpectedAnswer, heardOptions: readonly string[], language: LanguageId): PhraseMatch & { score: number; clip: FeedbackClip } {
   const usable = heardOptions.map((option) => option.trim()).filter(Boolean);
-  if (!usable.length) return { level: "unclear", score: 0, clip: "unclear" };
-  return usable.map((option) => gradePhrase(expected, option, language)).reduce((best, grade) => grade.score > best.score ? grade : best);
+  const models = modelsOf(expected);
+  if (!usable.length || !models.length) return { level: "unclear", score: 0, clip: "unclear" };
+  // Ties keep the model line, so feedback compares against what the lesson taught.
+  return models.flatMap((model) => usable.map((option) => ({ ...gradePhrase(model, option, language), model })))
+    .reduce((best, grade) => grade.score > best.score ? grade : best);
 }
 
 /** Turn a native transcript into the stored result and the clip to play. */
 export function decideAttempt(input: {
-  expected: string;
+  expected: ExpectedAnswer;
   heard?: string;
   alternate?: string;
   language: LanguageId;
@@ -82,7 +99,7 @@ export function decideAttempt(input: {
   const keep = (text: string | undefined) => {
     const heard = text?.trim() ?? "";
     if (!heard) return "";
-    return isHintEcho({ ...input, heard }) ? "" : heard;
+    return isHintEcho({ ...input, expected: modelsOf(input.expected)[0] ?? "", heard }) ? "" : heard;
   };
   const options = [keep(input.heard), keep(input.alternate)].filter(Boolean);
   if (!options.length) {
@@ -101,7 +118,7 @@ export function decideAttempt(input: {
 }
 
 /** Count words recognized in order. A native "unclear" still grades when it kept the transcript. */
-export function phraseMatch(expected: string, result: VoiceResult, language: LanguageId): PhraseMatch {
+export function phraseMatch(expected: ExpectedAnswer, result: VoiceResult, language: LanguageId): PhraseMatch {
   if (result.verdict === "skipped" || result.verdict === "checking") return { level: result.verdict };
   const heard = result.heard?.trim();
   if (!heard) {
@@ -109,8 +126,8 @@ export function phraseMatch(expected: string, result: VoiceResult, language: Lan
     if (result.verdict === "unclear") return { level: "unclear" };
     return { level: "retry" };
   }
-  const { level, detail } = gradePhrase(expected, heard, language);
-  return { level, heard, ...(detail ? { detail } : {}) };
+  const { level, detail, model } = gradeBest(expected, [heard], language);
+  return { level, heard, ...(detail ? { detail } : {}), ...(model ? { model } : {}) };
 }
 
 export type WordMatch = { text: string; matched: boolean };
@@ -172,6 +189,27 @@ function tokenize(text: string, language: LanguageId): string[] {
 
 function normalize(text: string, language: LanguageId): string {
   return text.normalize("NFKC").toLocaleLowerCase(language).normalize("NFD").replace(/\p{M}+/gu, "");
+}
+
+function scored(matched: number, modelLength: number, heardLength: number) {
+  return { matched, score: matched / Math.max(modelLength, heardLength) };
+}
+
+/**
+ * Learners stutter, restart a phrase after a pause, or correct themselves.
+ * Grade without repeated words, and against the last fresh start, so the
+ * extra words of an attempt that was abandoned do not count against them.
+ */
+function bestAttempt(model: string[], heard: string[]): { matched: number; score: number } {
+  const spoken = heard.filter((token, index) => index === 0 || !tokensClose(token, heard[index - 1]!));
+  let best = scored(fuzzyLcs(model, spoken), model.length, spoken.length);
+  for (let start = 1; start < spoken.length; start += 1) {
+    if (!tokensClose(model[0]!, spoken[start]!)) continue;
+    const attempt = spoken.slice(start);
+    const grade = scored(fuzzyLcs(model, attempt), model.length, attempt.length);
+    if (grade.score > best.score) best = grade;
+  }
+  return best;
 }
 
 function fuzzyLcs(model: string[], actual: string[]): number {

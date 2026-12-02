@@ -19,7 +19,8 @@ import {
 import { logger } from "firebase-functions";
 import { DAILY_LIMIT, MAX_TASK_ATTEMPTS, REGION } from "./config.js";
 import { adminFunctions, db } from "./firebase.js";
-import { generateLessonContent } from "./gemini.js";
+import { addAcceptedAnswers } from "./accepted-answers.js";
+import { createVertexLessonClient, geminiModel, generateLessonContent } from "./gemini.js";
 import { sendUserPush } from "./push.js";
 import { withoutReservation } from "./quota.js";
 import { lessonAudioUnits } from "./speech.js";
@@ -215,6 +216,12 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       content.segments = voiced.segments;
     }
     validateLessonLanguages(content, nativeLanguage, targetLanguage);
+    // Other correct wordings for answers said aloud. Never holds up or fails the lesson.
+    content.segments = await addAcceptedAnswers(
+      content.segments,
+      { nativeLanguage, targetLanguage, level, model: geminiModel() },
+      createVertexLessonClient(),
+    );
     const title = visibleLessonText(content.title);
     const topic = visibleLessonText(content.topic);
     const summary = visibleLessonText(content.summary);

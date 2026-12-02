@@ -15,8 +15,9 @@ final class SpokenClip {
   private var closed = false
 
   init?(format: AVAudioFormat) {
-    // Lesson pauses are at most 20 seconds. The cap also covers slower playback.
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate * 25)) else {
+    // Lesson pauses are at most 20 seconds. The cap also covers slower playback
+    // and the extra time a learner gets while still talking at the end of a pause.
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate * 35)) else {
       return nil
     }
     storage = buffer

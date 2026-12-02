@@ -38,6 +38,8 @@ export const LessonSegmentSchema = z.object({
   text: z.string().min(1).max(900),
   translation: z.string().max(900).optional(),
   transliteration: z.string().max(900).optional(),
+  /** Other wordings that count as correct when the learner says this answer aloud. */
+  accepted: z.array(z.string().min(1).max(300)).max(4).optional(),
   /** Silence after this clip so the learner can answer aloud. The player does not add a second wait. */
   pauseAfterMs: z.number().int().min(0).max(20_000).optional(),
   /** Lesson section, kept as a string so an unexpected value cannot fail generation. */

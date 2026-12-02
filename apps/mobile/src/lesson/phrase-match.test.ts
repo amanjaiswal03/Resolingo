@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideAttempt, gradePhrase, isHintEcho, phraseMatch } from "./phrase-match";
+import { decideAttempt, gradeBest, gradePhrase, isHintEcho, phraseMatch } from "./phrase-match";
 
 describe("phrase match", () => {
   it("ignores punctuation, case, and accents", () => {
@@ -26,6 +26,31 @@ describe("phrase match", () => {
   it("grades a transcript even when the native verdict was unclear", () => {
     expect(phraseMatch("Ja.", { verdict: "unclear", heard: "Ja" }, "de-DE").level).toBe("matched");
     expect(phraseMatch("Ja.", { verdict: "unclear" }, "de-DE")).toEqual({ level: "unclear" });
+  });
+
+  it("forgives a stutter or a phrase started over after a pause", () => {
+    expect(gradePhrase("Ich möchte einen Kaffee, bitte.", "ich ich möchte einen Kaffee bitte", "de-DE").level).toBe("matched");
+    expect(gradePhrase(
+      "I would like a coffee with milk please",
+      "I would like I would like a coffee with milk please",
+      "en-US",
+    ).level).toBe("matched");
+    // An abandoned start that never names the right words still does not pass.
+    expect(gradePhrase("I would like a coffee with milk please", "I would I would", "en-US").level).toBe("retry");
+    expect(gradePhrase("one two three four", "five six one two", "en-US").level).toBe("retry");
+  });
+
+  it("accepts another correct wording and compares against the closest one", () => {
+    const models = ["Ich möchte einen Kaffee.", "Ich hätte gern einen Kaffee."];
+    expect(gradeBest("Ich möchte einen Kaffee.", ["Ich hätte gern einen Kaffee"], "de-DE").level).not.toBe("matched");
+    expect(gradeBest(models, ["Ich hätte gern einen Kaffee"], "de-DE")).toMatchObject({ level: "matched", model: models[1] });
+    expect(phraseMatch(models, { verdict: "compare", heard: "Ich hätte gern Tee" }, "de-DE")).toMatchObject({ model: models[1] });
+    // A tie keeps the line the lesson taught.
+    expect(gradeBest(models, ["Kaffee"], "de-DE").model).toBe(models[0]);
+    expect(decideAttempt({
+      expected: models, heard: "Ich hätte gern einen Kaffee", language: "de-DE",
+      audibleSeconds: 1.5, confidenceKnown: true, wasQuiet: false,
+    }).result.verdict).toBe("recalled");
   });
 
   it("compares characters for Japanese, Chinese, and Thai", () => {
