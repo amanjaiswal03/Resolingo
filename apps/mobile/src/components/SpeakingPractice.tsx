@@ -8,6 +8,7 @@ import { phraseMatch, wordMatches, type PhraseMatch, type VoiceResult } from "@/
 import { useSpeakAlong } from "@/lesson/use-speak-along";
 import { useTheme } from "@/theme/tokens";
 import { Card } from "./Card";
+import { MicGlyph } from "./MicGlyph";
 import { Body, Heading, Title } from "./Typography";
 
 type PracticeRow = PracticePrompt & PhraseMatch;
@@ -74,9 +75,14 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
   if (askFirst) {
     return (
       <View style={[styles.askCard, { backgroundColor: theme.primaryTint }]}>
-        <View style={styles.askCopy}>
-          <Body style={styles.controlLabel}>Speak along in this lesson?</Body>
-          <Body muted style={styles.small}>After each tone, say the line out loud. We’ll tell you how close you were. Speech stays on this iPhone.</Body>
+        <View style={styles.askHeader}>
+          <View style={[styles.micBadge, { backgroundColor: theme.primaryFill }]}>
+            <MicGlyph color={theme.onPrimary} size={18} />
+          </View>
+          <View style={styles.askCopy}>
+            <Body style={styles.controlLabel}>Speak along in this lesson?</Body>
+            <Body muted style={styles.small}>After each tone, say the line out loud. We’ll tell you how close you were. Speech stays on this iPhone.</Body>
+          </View>
         </View>
         <View style={styles.askActions}>
           <Pressable
@@ -105,7 +111,9 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
         onPress={toggle}
         style={styles.practiceToggle}
       >
-        <View style={[styles.stateDot, { backgroundColor: recording ? theme.brand : enabled ? theme.primary : theme.textMuted }]} />
+        <View style={[styles.micBadge, { backgroundColor: recording ? theme.coral : enabled ? theme.primaryFill : theme.surface }]}>
+          <MicGlyph color={recording || enabled ? theme.onPrimary : theme.textMuted} size={18} />
+        </View>
         <View style={styles.practiceText}>
           <Body style={styles.controlLabel}>Speak along</Body>
           <Body muted style={styles.small}>
@@ -312,7 +320,8 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
 
 const styles = StyleSheet.create({
   askCard: { borderRadius: 18, padding: 14, gap: 12 },
-  askCopy: { gap: 2 },
+  askHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  askCopy: { flex: 1, gap: 2 },
   askActions: { flexDirection: "row", alignItems: "center", gap: 12 },
   askPrimary: { minHeight: 44, borderRadius: 14, paddingHorizontal: 18, alignItems: "center", justifyContent: "center" },
   askSecondary: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
@@ -326,7 +335,7 @@ const styles = StyleSheet.create({
   practiceBar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderRadius: 15, paddingHorizontal: 12, columnGap: 8 },
   practiceToggle: { flex: 1, minHeight: 53, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   practiceText: { flex: 1 },
-  stateDot: { width: 8, height: 8, borderRadius: 4 },
+  micBadge: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", paddingTop: 7 },
   small: { fontSize: 12, lineHeight: 17 },
   controlLabel: { fontSize: 14, lineHeight: 21, fontWeight: "700" },
   reviewButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 4 },
