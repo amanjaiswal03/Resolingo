@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -298,7 +298,10 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
       <Body style={styles.turnModel}>
         {words
           ? words.map((word, index) => (
-            <Body key={index} style={[styles.turnModel, word.matched ? null : { color: theme.danger, textDecorationLine: "underline" }]}>{index ? " " : ""}{word.text}</Body>
+            <Fragment key={index}>
+              {index ? " " : ""}
+              <Body style={[styles.turnModel, word.matched ? null : { color: theme.danger, textDecorationLine: "underline" }]}>{word.text}</Body>
+            </Fragment>
           ))
           : turn.prompt.expected}
       </Body>
