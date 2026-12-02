@@ -28,7 +28,9 @@ import {
 import { LessonArtwork } from "./LessonArtwork";
 import { PlayGlyph } from "./PlayGlyph";
 import { SkipIcon } from "./SkipIcon";
-import { SpeakingPractice } from "./SpeakingPractice";
+import { SpeakingPractice, useCurrentTurn, YourTurnCard } from "./SpeakingPractice";
+import { practiceSummary, summaryLine } from "@/lesson/lesson-flow";
+import { phraseMatch } from "@/lesson/phrase-match";
 import { useTheme } from "@/theme/tokens";
 import { usePlayback } from "@/playback/PlaybackProvider";
 
@@ -64,6 +66,7 @@ export function LessonPlayer({
 	allowAnswerChecks = true,
 	savedProgress,
 	onProgress,
+	onDone,
 }: {
 	lesson: Lesson;
 	onComplete: () => void;
@@ -78,6 +81,8 @@ export function LessonPlayer({
 	savedProgress?: LessonProgress | undefined;
 	/** Reports the lesson position so it can be saved. "tick" comes often while playing. */
 	onProgress?: (positionMs: number, totalMs: number, reason: "tick" | "pause" | "leave" | "reset") => void;
+	/** Closes the player from the end-of-lesson card. */
+	onDone?: () => void;
 }) {
 	const theme = useTheme();
 	const insets = useSafeAreaInsets();
@@ -147,6 +152,17 @@ export function LessonPlayer({
 		feedbackPlaying, cancelFeedback, state: checkState, toggle: toggleChecks, rewind: rewindChecks,
 	} = useAnswerChecks(player, lesson.id, checks, status.isLoaded, allowAnswerChecks);
 	const flushCredits = useLessonCredits(lesson, checks, results);
+	const turn = useCurrentTurn(checks, recording, results);
+	// The end-of-lesson card shows until the learner plays or seeks again.
+	const [finished, setFinished] = useState(false);
+	const [recapToken, setRecapToken] = useState(0);
+	const summary = useMemo(() => practiceSummary(
+		checks?.windows.length ?? 0,
+		(checks?.windows ?? []).flatMap((prompt) => {
+			const result = results[prompt.id];
+			return result ? [phraseMatch(prompt.expected, result, checks!.language).level] : [];
+		}),
+	), [checks, results]);
 	const playing = status.playing || feedbackPlaying;
 	const loadingAudio = playable.length > 0 && !playing && !status.error && status.playbackState !== "failed" &&
 		(opening || status.timeControlStatus === "waitingToPlayAtSpecifiedRate");
@@ -330,6 +346,7 @@ export function LessonPlayer({
 			flushCredits();
 			// A finished lesson opens at the start next time.
 			reportRef.current?.(0, timeline.totalMs, "reset");
+			setFinished(true);
 			onComplete();
 			return;
 		}
@@ -350,6 +367,7 @@ export function LessonPlayer({
 		flushCredits();
 		// A finished lesson opens at the start next time.
 		reportRef.current?.(0, timeline.totalMs, "reset");
+		setFinished(true);
 		onComplete();
 	}, [continuous, flushCredits, onComplete, playable, player, status.currentTime, status.didJustFinish, status.duration, timeline.totalMs]);
 	useEffect(() => {
@@ -373,6 +391,7 @@ export function LessonPlayer({
 		if (timeline.totalMs <= 0) return;
 		rewindChecks(cuesRewoundTo(checks?.windows ?? [], targetMs / 1_000));
 		completed.current = false;
+		setFinished(false);
 		const target = seekInTimeline(timeline, targetMs);
 		const clip = playable[target.index];
 		if (!clip) return;
@@ -435,6 +454,7 @@ export function LessonPlayer({
 			return;
 		}
 		autoPlay.current = true;
+		setFinished(false);
 		if (sourceUri) player.play();
 		else if (playable.length > 0) setOpening(true);
 	};
@@ -503,6 +523,7 @@ export function LessonPlayer({
 	}, []);
 	const startOver = () => {
 		setStartOverDismissed(true);
+		setFinished(false);
 		seekToLessonMs(0);
 		positionRef.current = { ms: 0, totalMs: timeline.totalMs };
 		reportRef.current?.(0, timeline.totalMs, "reset");
@@ -511,6 +532,7 @@ export function LessonPlayer({
 			player.play();
 		}
 	};
+	const enableNow = () => enableChecks(undefined, { confirm: false });
 	const showStartOver = resumedFromMs != null && !startOverDismissed && shownElapsed < resumedFromMs + 20_000;
 	if (mode === "mini") {
 		return (
@@ -523,7 +545,7 @@ export function LessonPlayer({
 						<LessonArtwork lesson={lesson} size={44} radius={12} />
 						<View style={styles.miniCopy}>
 							<Text numberOfLines={1} style={[styles.miniTitle, { color: theme.text }]}>{lesson.title}</Text>
-							<Text numberOfLines={1} style={[styles.miniSubtitle, { color: theme.textMuted }]}>{lineText || kindLabel[lesson.type]}</Text>
+							<Text numberOfLines={1} style={[styles.miniSubtitle, { color: turn?.phase === "listening" ? theme.primary : theme.textMuted }]}>{turn?.phase === "listening" ? "Your turn · speak now" : lineText || kindLabel[lesson.type]}</Text>
 						</View>
 					</Pressable>
 					<Pressable accessibilityRole="button" accessibilityLabel={playLabel} accessibilityState={{ busy: loadingAudio }} disabled={loadingAudio} onPress={toggle} hitSlop={6} style={[styles.miniPlay, { backgroundColor: theme.primaryTint }]}>
@@ -546,6 +568,29 @@ export function LessonPlayer({
 				},
 			]}
 		>
+			{finished ? (
+				<View accessibilityLiveRegion="polite" style={[styles.complete, { backgroundColor: theme.primaryTint }]}>
+					<Text accessibilityRole="header" style={[styles.completeTitle, { color: theme.text }]}>Lesson complete 🎉</Text>
+					<Text style={[styles.completeLine, { color: theme.textMuted }]}>{summaryLine(summary)}</Text>
+					<View style={styles.completeActions}>
+						{summary.spoken + summary.skipped + summary.unclear > 0 ? (
+							<Pressable accessibilityRole="button" onPress={() => setRecapToken((token) => token + 1)} style={({ pressed }) => [styles.completeButton, { backgroundColor: pressed ? theme.primaryPressed : theme.primaryFill }]}>
+								<Text style={[styles.completeButtonLabel, { color: theme.onPrimary }]}>Review speaking</Text>
+							</Pressable>
+						) : null}
+						<Pressable accessibilityRole="button" onPress={startOver} style={[styles.completeButton, { backgroundColor: theme.surface }]}>
+							<Text style={[styles.completeButtonLabel, { color: theme.primary }]}>Play again</Text>
+						</Pressable>
+						{onDone ? (
+							<Pressable accessibilityRole="button" onPress={onDone} style={styles.completeLink}>
+								<Text style={[styles.completeButtonLabel, { color: theme.primary }]}>Done</Text>
+							</Pressable>
+						) : null}
+					</View>
+				</View>
+			) : turn && checks ? (
+				<YourTurnCard turn={turn} language={checks.language} partial={partial} onSkip={turn.phase === "listening" ? skip : undefined} />
+			) : null}
 			<View
 				ref={scrubberRef}
 				accessibilityRole="adjustable"
@@ -669,10 +714,10 @@ export function LessonPlayer({
 					available={canCheckAnswers}
 					state={checkState}
 					recording={recording !== null}
-					partial={partial}
 					results={results}
 					onToggle={toggleChecks}
-					onSkip={skip}
+					onEnable={enableNow}
+					recapToken={recapToken}
 					onPauseLesson={pauseLesson}
 					onPlayInLesson={playSegmentInLesson}
 					onRetry={(id, close) => enableChecks(() => { close(); playSegmentInLesson(id); })}
@@ -728,6 +773,13 @@ const styles = StyleSheet.create({
 	timeEnd: { textAlign: "right" },
 	startOver: { minHeight: 28, borderRadius: 14, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
 	startOverLabel: { fontSize: 13, lineHeight: 17, fontWeight: "700" },
+	complete: { borderRadius: 18, padding: 14, gap: 6, marginBottom: 4 },
+	completeTitle: { fontSize: 19, lineHeight: 25, fontWeight: "800" },
+	completeLine: { fontSize: 14, lineHeight: 20 },
+	completeActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 4 },
+	completeButton: { minHeight: 40, borderRadius: 12, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+	completeButtonLabel: { fontSize: 14, lineHeight: 18, fontWeight: "700" },
+	completeLink: { minHeight: 40, justifyContent: "center", paddingHorizontal: 8 },
 	speedChip: { width: 52, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
 	speedChipSpacer: { width: 52 },
 	speed: { fontSize: 14, lineHeight: 18, fontWeight: "800", fontVariant: ["tabular-nums"] },
