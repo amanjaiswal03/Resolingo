@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import type { LessonType } from "@resolingo/shared";
@@ -66,15 +66,32 @@ export default function HomeScreen() {
   const pickState = pick ? pickCardState({ pick, lessons, capReached }) : undefined;
   const visible = useMemo(() => lessons.filter((lesson) => showHowWouldYouSayLesson(lesson.type)), [lessons]);
   const active = visible.find((lesson) => ["queued", "generating_content", "synthesizing_audio"].includes(lesson.status));
+  // The lesson the learner just started here. Today shows its progress in the
+  // main card and opens the player when it's ready, so there's no waiting screen.
+  const [pending, setPending] = useState<{ lessonId: string; type: DailyLessonType } | null>(null);
   const hero = useMemo(() => todayHero({
     pick,
+    pending,
     pickLoading: daily.loading,
     lessons: visible,
     today,
     capReached,
     openedLessonIds: openedLessonsReady ? openedLessonIds : null,
-  }), [capReached, daily.loading, openedLessonIds, openedLessonsReady, pick, today, visible]);
+  }), [capReached, daily.loading, openedLessonIds, openedLessonsReady, pending, pick, today, visible]);
   const [chooserOpen, setChooserOpen] = useState(false);
+  const focused = useRef(true);
+  useFocusEffect(useCallback(() => {
+    focused.current = true;
+    return () => { focused.current = false; };
+  }, []));
+  const pendingStatus = pending ? visible.find((lesson) => lesson.id === pending.lessonId)?.status : undefined;
+  const autoOpened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pending || pendingStatus !== "ready" || autoOpened.current === pending.lessonId) return;
+    autoOpened.current = pending.lessonId;
+    // Play it straight away if the learner is still on Today. Otherwise the card waits with a Play button.
+    if (focused.current) open(pending.lessonId, { expand: true });
+  }, [open, pending, pendingStatus]);
   const startDisabled = Boolean(starting || active) || capReached;
   const [startingPick, setStartingPick] = useState(false);
   const openPick = () => {
@@ -82,10 +99,6 @@ export default function HomeScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (pickState.kind === "ready" || pickState.kind === "done") {
       open(pickState.lesson.id, { expand: true });
-      return;
-    }
-    if (pickState.kind === "preparing" && pick.lessonId) {
-      router.push(`/lesson/${pick.lessonId}`);
       return;
     }
     if (pickState.kind !== "planned") return;
@@ -96,21 +109,20 @@ export default function HomeScreen() {
     const lessonId = Crypto.randomUUID();
     setStartingPick(true);
     daily.markStarted(lessonId);
-    router.push(`/lesson/${lessonId}`);
+    setPending({ lessonId, type: pick.type });
     void (async () => {
       try {
         const result = await api.createDailyLesson(pick.type, lessonId, { lessonOfTheDay: true });
         if (result.lessonId !== lessonId) {
           daily.markStarted(result.lessonId);
-          router.replace(`/lesson/${result.lessonId}`);
+          setPending({ lessonId: result.lessonId, type: pick.type });
         }
         if (profile?.telemetryConsent) await track("lesson_requested", { type: pick.type, source: pick.kind === "welcome" ? "welcome" : "lesson_of_the_day" });
       } catch (error) {
         report(error);
+        setPending(null);
         void daily.refresh();
         Alert.alert("Couldn’t start today’s lesson", error instanceof Error ? error.message : "Please try again.");
-        if (router.canGoBack()) router.back();
-        else router.replace("/(tabs)");
       } finally { setStartingPick(false); }
     })();
   };
@@ -119,18 +131,27 @@ export default function HomeScreen() {
     const lessonId = Crypto.randomUUID();
     setStarting(type);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    router.push(`/lesson/${lessonId}`);
+    setPending({ lessonId, type });
+    setChooserOpen(false);
     void (async () => {
       try {
-        await api.createDailyLesson(type, lessonId);
+        const result = await api.createDailyLesson(type, lessonId);
+        if (result.lessonId !== lessonId) setPending({ lessonId: result.lessonId, type });
         if (profile?.telemetryConsent) await track("lesson_requested", { type });
       } catch (error) {
         report(error);
+        setPending(null);
         Alert.alert("Couldn’t start a lesson", error instanceof Error ? error.message : "Please try again.");
-        if (router.canGoBack()) router.back();
-        else router.replace("/(tabs)");
       } finally { setStarting(null); }
     })();
+  };
+  const retryPending = () => {
+    if (!pending) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void api.retryFailedLesson(pending.lessonId).catch((error: unknown) => {
+      report(error);
+      Alert.alert("Couldn’t try again", error instanceof Error ? error.message : "Please try again.");
+    });
   };
   if (!profile && profileError) return <Screen><ErrorState onRetry={retryProfile} /></Screen>;
   if (loading || !profile) return <TodaySkeleton />;
@@ -158,7 +179,8 @@ export default function HomeScreen() {
             startPick: openPick,
             startFresh: start,
             play: (lessonId) => open(lessonId, { expand: true }),
-            followProgress: (lessonId) => router.push(`/lesson/${lessonId}`),
+            retry: retryPending,
+            dismiss: () => setPending(null),
             chooseAnother: () => setChooserOpen(true),
           }}
         />

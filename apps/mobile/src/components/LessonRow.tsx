@@ -119,7 +119,9 @@ export function LessonRow({ lesson }: { lesson: Lesson }) {
               return;
             }
             if (lesson.status === "ready") open(lesson.id, { expand: true });
-            else router.push(`/lesson/${lesson.id}`);
+            else if (lesson.status === "failed") router.push(`/lesson/${lesson.id}`);
+            // A lesson being made shows its progress on Today's main card.
+            else router.navigate("/(tabs)");
           }}
           onLongPress={confirm}
         >

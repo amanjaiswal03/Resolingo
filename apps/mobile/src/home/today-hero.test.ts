@@ -69,6 +69,21 @@ describe("today hero", () => {
     expect(todayHero({ ...base, pick: pick(), capReached: true, lessons: [lesson({ completed: true })] })).toMatchObject({ kind: "capped" });
   });
 
+  it("shows a lesson started on Today as preparing before its document arrives", () => {
+    expect(todayHero({ ...base, pick: pick(), pending: { lessonId: "new", type: "grammar" } }))
+      .toMatchObject({ kind: "preparing", lessonId: "new", title: "A fresh grammar lesson", status: null });
+    expect(todayHero({ ...base, pick: pick(), pending: { lessonId: "new", type: "grammar" }, lessons: [lesson({ id: "new", status: "synthesizing_audio", progress: 80 })] }))
+      .toMatchObject({ kind: "preparing", lessonId: "new", progress: 80 });
+  });
+
+  it("offers to try again when a lesson started on Today fails", () => {
+    expect(todayHero({ ...base, pick: pick(), pending: { lessonId: "new", type: "conversation" }, lessons: [lesson({ id: "new", status: "failed" })] }))
+      .toEqual({ kind: "failed", lessonId: "new" });
+    // A failed lesson of the day keeps its own Try again on the pick card.
+    expect(todayHero({ ...base, pick: pick({ lessonId: "l1" }), pending: { lessonId: "l1", type: "conversation" }, lessons: [lesson({ status: "failed" })] }))
+      .toMatchObject({ kind: "pick", retry: true });
+  });
+
   it("falls back to a fresh lesson when no pick loads", () => {
     expect(todayHero({ ...base, pickLoading: true })).toEqual({ kind: "loading" });
     expect(todayHero(base)).toEqual({ kind: "fresh" });
