@@ -39,7 +39,8 @@ export type HeroActions = {
   startPick: () => void;
   startFresh: (type: Exclude<LessonType, "phrase">) => void;
   play: (lessonId: string) => void;
-  followProgress: (lessonId: string) => void;
+  retry: () => void;
+  dismiss: () => void;
   chooseAnother: () => void;
 };
 
@@ -112,7 +113,19 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
         </Shell>
       );
     case "preparing":
-      return <Preparing hero={hero} onPress={() => actions.followProgress(hero.lessonId)} />;
+      return <Preparing hero={hero} />;
+    case "failed":
+      return (
+        <Shell colors={GRADIENT.calm} art="preparing">
+          <Eyebrow label="Lesson didn’t finish" />
+          <View style={styles.copy}>
+            <Text style={styles.title} maxFontSizeMultiplier={1.4}>Something went wrong while making your lesson</Text>
+            <Text style={styles.body} maxFontSizeMultiplier={1.5}>It didn’t use one of today’s lessons. Try again and we’ll start it over.</Text>
+          </View>
+          <PrimaryButton label="Try again" onPress={actions.retry} />
+          <QuietButton label="Not now" onPress={actions.dismiss} />
+        </Shell>
+      );
     case "ready":
       return <Ready hero={hero} onPlay={() => actions.play(hero.lesson.id)} />;
     case "done":
@@ -144,10 +157,10 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
   }
 }
 
-function Preparing({ hero, onPress }: { hero: Extract<HeroState, { kind: "preparing" }>; onPress: () => void }) {
+function Preparing({ hero }: { hero: Extract<HeroState, { kind: "preparing" }> }) {
   const steps = generationSteps(hero.status);
   return (
-    <PressableScale haptic="none" scaleTo={0.99} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Preparing your lesson, ${hero.progress}%. ${preparingLine(hero.status)}.`} accessibilityState={{ busy: true }} style={styles.press}>
+    <View accessible accessibilityLabel={`Preparing your lesson, ${hero.progress}%. ${preparingLine(hero.status)}. It will start playing when it’s ready.`} accessibilityState={{ busy: true }} accessibilityLiveRegion="polite" style={styles.press}>
       <LinearGradient colors={hero.welcome ? GRADIENT.welcome : GRADIENT.calm} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
         <CardArt kind="preparing" accent={MINT} />
         <Eyebrow label={hero.welcome ? "Preparing your first lesson" : "Preparing your lesson"} side={`${hero.progress}% done`} />
@@ -165,10 +178,10 @@ function Preparing({ hero, onPress }: { hero: Extract<HeroState, { kind: "prepar
           ))}
         </View>
         <View style={styles.note}>
-          <Text style={styles.noteText} maxFontSizeMultiplier={1.5}>Usually about a minute. You can leave this screen. Your lesson will be waiting right here, ready to play.</Text>
+          <Text style={styles.noteText} maxFontSizeMultiplier={1.5}>Usually about a minute. It starts playing as soon as it’s ready. If you leave, it will be waiting right here.</Text>
         </View>
       </LinearGradient>
-    </PressableScale>
+    </View>
   );
 }
 

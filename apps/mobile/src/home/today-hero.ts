@@ -18,6 +18,8 @@ export type TodayHero =
   | { kind: "fresh" }
   /** A lesson is being written and voiced right now. */
   | { kind: "preparing"; lessonId: string; title: string; status: LessonStatus | null; progress: number; welcome: boolean }
+  /** A lesson the learner started here didn't finish being made. */
+  | { kind: "failed"; lessonId: string }
   /** A lesson is ready and not finished yet. */
   | { kind: "ready"; lesson: Lesson; fromPick: boolean }
   /** Today's lesson is finished. `canMakeMore` is false once the daily cap is used. */
@@ -27,6 +29,8 @@ export type TodayHero =
 
 export function todayHero(input: {
   pick: DailyPick | null;
+  /** A lesson just started on Today, shown as preparing before its document arrives. */
+  pending?: { lessonId: string; type: "conversation" | "grammar" } | null | undefined;
   pickLoading: boolean;
   lessons: readonly Lesson[];
   today: string;
@@ -38,6 +42,15 @@ export function todayHero(input: {
   const pickState = pick ? pickCardState({ pick, lessons, capReached }) : undefined;
 
   const active = lessons.find((lesson) => ACTIVE.has(lesson.status));
+  const pending = input.pending;
+  const fromPick = Boolean(pending && pick?.lessonId === pending.lessonId);
+  if (pending && !fromPick) {
+    const lesson = lessons.find((item) => item.id === pending.lessonId);
+    if (!lesson && !active) {
+      return { kind: "preparing", lessonId: pending.lessonId, title: freshTitle[pending.type], status: null, progress: 5, welcome: false };
+    }
+    if (lesson?.status === "failed") return { kind: "failed", lessonId: lesson.id };
+  }
   if (pick && pickState?.kind === "preparing" && pick.lessonId && (!active || active.id === pick.lessonId)) {
     const lesson = lessons.find((item) => item.id === pick.lessonId);
     return {
@@ -77,6 +90,8 @@ export function todayHero(input: {
   if (!pick && input.pickLoading) return { kind: "loading" };
   return { kind: "fresh" };
 }
+
+const freshTitle = { conversation: "A fresh conversation", grammar: "A fresh grammar lesson" } as const;
 
 function latestReady(lessons: readonly Lesson[]): Lesson | undefined {
   return lessons
