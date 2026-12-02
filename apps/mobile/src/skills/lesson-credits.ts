@@ -1,5 +1,5 @@
 import type { Lesson } from "@resolingo/shared";
-import type { AnswerPlan } from "../lesson/answer-windows";
+import { answerModels, type AnswerPlan } from "../lesson/answer-windows";
 import { phraseMatch, type VoiceResult } from "../lesson/phrase-match";
 import { lessonLanguagePair, makeCard } from "./model";
 
@@ -20,7 +20,7 @@ export function lessonCredits(lesson: Lesson, plan: AnswerPlan | null, results: 
     const result = results[prompt.id];
     const answer = segments.get(prompt.answerId);
     if (!result || !answer || answer.phase === "buildup" || answer.phase === "warmup") continue;
-    const level = phraseMatch(prompt.expected, result, plan.language).level;
+    const level = phraseMatch(answerModels(prompt), result, plan.language).level;
     if (level !== "matched" && level !== "retry") continue;
     const card = makeCard(prompt.expected, prompt.translation ?? prompt.expected, pair);
     if (!card) continue;

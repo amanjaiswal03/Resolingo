@@ -7,7 +7,14 @@ export type AnswerWindow = {
   endSeconds: number;
   feedbackAtSeconds: number;
   expected: string;
+  /** Other wordings that also count as correct. */
+  accepted?: string[];
 };
+
+/** Every wording that counts as a correct answer, the model line first. */
+export function answerModels(window: Pick<AnswerWindow, "expected" | "accepted">): string[] {
+  return [window.expected, ...(window.accepted ?? [])];
+}
 
 export type PracticePrompt = AnswerWindow & {
   answerId: string;
@@ -51,6 +58,7 @@ export function answerPlan(segments: LessonSegment[], clips: PlaybackClip[], dur
       ...(answer.translation ? { translation: lessonDisplayText(answer.translation) } : {}),
     }).trim();
     if (!expected) continue;
+    const accepted = (answer.accepted ?? []).map((text) => lessonDisplayText(text).trim()).filter(Boolean);
     language = answer.language;
     windows.push({
       id: prompt.id,
@@ -60,6 +68,7 @@ export function answerPlan(segments: LessonSegment[], clips: PlaybackClip[], dur
       // Leave some silence for the player to stop before the model starts.
       feedbackAtSeconds: (clipEndMs - 100) / 1_000,
       expected,
+      ...(accepted.length ? { accepted } : {}),
       answerId: answer.id,
       ...(answer.translation ? { translation: lessonDisplayText(answer.translation) } : {}),
       ...(answerClip.segments.length === 1 ? { modelAudioUrl: answerClip.audioUrl } : {}),

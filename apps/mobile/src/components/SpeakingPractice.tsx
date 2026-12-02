@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { AnswerPlan, PracticePrompt } from "@/lesson/answer-windows";
+import { answerModels, type AnswerPlan, type PracticePrompt } from "@/lesson/answer-windows";
 import { newlyGraded, turnHeadline } from "@/lesson/lesson-flow";
 import { phraseMatch, wordMatches, type PhraseMatch, type VoiceResult } from "@/lesson/phrase-match";
 import { useSpeakAlong } from "@/lesson/use-speak-along";
@@ -55,7 +55,7 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
   }, [available, onEnable, speakAlong.choice, state]);
   const rows = useMemo(() => plan.windows.flatMap((prompt) => {
     const result = results[prompt.id];
-    return result ? [{ ...prompt, ...phraseMatch(prompt.expected, result, plan.language) }] : [];
+    return result ? [{ ...prompt, ...phraseMatch(answerModels(prompt), result, plan.language) }] : [];
   }).sort((left, right) => feedback[left.level].order - feedback[right.level].order), [plan, results]);
   const enabled = state === "on";
   const starting = state === "starting";
@@ -272,7 +272,7 @@ export function useCurrentTurn(plan: AnswerPlan | null, recordingId: string | nu
   const result = graded ? results[graded] : undefined;
   const prompt = graded ? plan.windows.find((window) => window.id === graded) : undefined;
   if (!prompt || !result) return null;
-  return { prompt, phase: "graded" as const, match: phraseMatch(prompt.expected, result, plan.language) };
+  return { prompt, phase: "graded" as const, match: phraseMatch(answerModels(prompt), result, plan.language) };
 }
 
 export type CurrentTurn = NonNullable<ReturnType<typeof useCurrentTurn>>;
@@ -302,8 +302,10 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
     );
   }
   const { level, heard } = turn.match;
+  // Show the wording the learner was closest to, which can be an accepted alternative.
+  const model = turn.match.model ?? turn.prompt.expected;
   const tone = level === "matched" ? theme.successFill : level === "close" ? theme.amber : level === "retry" ? theme.coral : theme.surfaceMuted;
-  const words = heard && level !== "matched" ? wordMatches(turn.prompt.expected, heard, language) : null;
+  const words = heard && level !== "matched" ? wordMatches(model, heard, language) : null;
   return (
     <View accessibilityLiveRegion="polite" style={[styles.turnCard, { backgroundColor: theme.surface, borderColor: tone }]}>
       <View style={[styles.badge, { backgroundColor: tone }]}>
@@ -317,7 +319,7 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
               <Body style={[styles.turnModel, word.matched ? null : { color: theme.danger, textDecorationLine: "underline" }]}>{word.text}</Body>
             </Fragment>
           ))
-          : turn.prompt.expected}
+          : model}
       </Body>
       {heard && level !== "matched" ? <Body muted style={styles.small}>We heard “{heard}”</Body> : null}
     </View>
