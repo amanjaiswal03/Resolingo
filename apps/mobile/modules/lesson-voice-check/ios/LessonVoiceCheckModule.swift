@@ -181,12 +181,19 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
   private final class Capture {
     let id = UUID()
     let window: AnswerWindow
-    let request = SFSpeechAudioBufferRecognitionRequest()
+    let onDevice: Bool
+    private(set) var request: SFSpeechAudioBufferRecognitionRequest
     let level = AnswerAudioLevel()
     var task: SFSpeechRecognitionTask?
     var analysis: Task<Void, Never>?
     var recording: SpokenClip?
-    var best: SFTranscription?
+    /// What the learner said this turn, kept across recognizer restarts.
+    var spoken = SpokenSegments()
+    /// Counts recognition tasks, so a result from a task that was replaced is ignored.
+    var generation = 0
+    var restarts = 0
+    /// Set when the pause is held open because the learner is still talking.
+    var holdingSince: TimeInterval?
     var richest = ""
     var final = false
     var started = ProcessInfo.processInfo.systemUptime
@@ -196,6 +203,18 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
 
     init(window: AnswerWindow, onDevice: Bool) {
       self.window = window
+      self.onDevice = onDevice
+      request = Self.makeRequest(window: window, onDevice: onDevice)
+    }
+
+    /// A fresh request for the rest of the answer, after the recognizer ended its task early.
+    func renewRequest() {
+      request = Self.makeRequest(window: window, onDevice: onDevice)
+      generation += 1
+    }
+
+    private static func makeRequest(window: AnswerWindow, onDevice: Bool) -> SFSpeechAudioBufferRecognitionRequest {
+      let request = SFSpeechAudioBufferRecognitionRequest()
       // On-device when the locale has a model. Otherwise Apple's recognizer may use the network.
       request.requiresOnDeviceRecognition = onDevice
       request.shouldReportPartialResults = true
@@ -204,6 +223,7 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
       request.taskHint = .dictation
       let hint = window.expected.trimmingCharacters(in: .whitespacesAndNewlines)
       if !hint.isEmpty { request.contextualStrings = [hint] }
+      return request
     }
 
     func endRequest() {
@@ -583,6 +603,8 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
     if let active {
       if time >= active.window.endSeconds {
         finish(active, canTranscribe: time <= active.window.endSeconds + 0.18)
+      } else if holdWhileSpeaking(active, on: player, at: time, now: now) {
+        publishPartial(active, force: false)
       } else if active.recording == nil {
         let elapsed = now - active.started
         if !active.level.hasVoiceActivity && elapsed >= 2.5 {
@@ -620,6 +642,30 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
             time <= $0.startSeconds + 0.40 && time < $0.endSeconds - 0.65
           }) else { return }
     soundCue(window, on: player, at: time, now: now)
+  }
+
+  /// Slow speakers run past the pause. Near its end, if the learner is still
+  /// talking, slow the silence down further and wait for them to stop. A short
+  /// quiet spell, or a hard cap, ends the turn as if the pause had run out.
+  private static let holdNearEndSeconds = 0.8
+  private static let holdRate: Float = 0.1
+  private static let holdQuietSeconds = 1.2
+  private static let holdMaximumSeconds = 8.0
+
+  private func holdWhileSpeaking(_ capture: Capture, on player: AVPlayer, at time: Double, now: TimeInterval) -> Bool {
+    if let since = capture.holdingSince {
+      if capture.level.quietSeconds >= Self.holdQuietSeconds || now - since >= Self.holdMaximumSeconds {
+        finish(capture, canTranscribe: true)
+      }
+      return true
+    }
+    let remaining = capture.window.endSeconds - time
+    guard remaining <= Self.holdNearEndSeconds, capture.level.hasVoiceActivity,
+          capture.level.quietSeconds < 0.6, player.rate > Self.holdRate else { return false }
+    capture.holdingSince = now
+    speakingRate = (speakingRate?.normal ?? player.rate, Self.holdRate)
+    player.rate = Self.holdRate
+    return true
   }
 
   /// Pause, resume, and the slower answer rate all post a time jump. Only a real skip counts.
@@ -680,14 +726,26 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
     active = capture
     latestCapture[window.id] = capture.id
     onWindow?(window.id, capture.id.uuidString, .recording)
-    guard capture.recording == nil, let recognizer else { return }
+    guard capture.recording == nil else { return }
+    startRecognition(capture)
+  }
+
+  /// Apple's recognizer can end a task on a pause or at its time limit while
+  /// the learner is still answering. Keep what it heard and start another task.
+  private static let maximumRestarts = 6
+
+  private func startRecognition(_ capture: Capture) {
+    guard let recognizer else { return }
+    let generation = capture.generation
     capture.task = recognizer.recognitionTask(with: capture.request) { [weak self, weak capture] result, error in
       DispatchQueue.main.async {
-        guard let self, let capture, self.active === capture || self.finishing[capture.id] != nil else { return }
+        guard let self, let capture, capture.generation == generation,
+              self.active === capture || self.finishing[capture.id] != nil else { return }
         if let result {
-          capture.best = result.bestTranscription
+          let transcription = result.bestTranscription
+          capture.spoken.update(transcription.formattedString, confidences: transcription.segments.map(\.confidence))
           capture.final = result.isFinal
-          let text = result.bestTranscription.formattedString
+          let text = capture.spoken.text
           if text.count > capture.richest.count { capture.richest = text }
           if text != capture.partialText {
             capture.partialText = text
@@ -695,11 +753,29 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
           }
           self.publishPartial(capture, force: false)
         }
-        if self.finishing[capture.id] != nil && (capture.final || error != nil) {
+        let ended = result?.isFinal == true || error != nil
+        if self.finishing[capture.id] != nil && ended {
           self.report(capture)
+        } else if self.active === capture && ended {
+          self.restartRecognition(capture)
         }
       }
     }
+  }
+
+  private func restartRecognition(_ capture: Capture) {
+    capture.spoken.commitCurrent()
+    capture.final = false
+    guard capture.restarts < Self.maximumRestarts else { return }
+    capture.restarts += 1
+    let previous = capture.request
+    capture.task?.cancel()
+    capture.renewRequest()
+    feedLock.lock()
+    if feed?.request === previous { feed = (capture.level, capture.recording, capture.request) }
+    feedLock.unlock()
+    previous.endAudio()
+    startRecognition(capture)
   }
 
   private func finish(_ capture: Capture, canTranscribe: Bool) {
@@ -779,9 +855,9 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
   }
 
   private func report(_ capture: Capture) {
-    let transcript = capture.best.map {
-      SpokenTranscript(text: $0.formattedString, confidences: $0.segments.map(\.confidence), isFinal: capture.final)
-    }
+    let text = capture.spoken.text
+    let transcript = text.isEmpty ? nil
+      : SpokenTranscript(text: text, confidences: capture.spoken.confidences, isFinal: capture.final)
     report(capture, transcript: transcript, locale: recognizer?.locale ?? .current)
   }
 
