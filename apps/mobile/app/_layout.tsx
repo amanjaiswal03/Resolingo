@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useColorScheme, View } from "react-native";
+import "@/native/keep-animated-listener";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";

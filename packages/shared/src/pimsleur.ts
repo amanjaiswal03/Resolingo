@@ -7,7 +7,7 @@ import { groupBunsetsu, needsWordSegment, segmentWords, splitSentences } from ".
 import { dialogueText, normalizeSpeakerNames, type SpeakerNames } from "./speakers.js";
 import { line, template, type TeachingKey } from "./teaching.js";
 import { speakingPauseMs } from "./speaking-timing.js";
-import { findKnownPhrase, phraseSimilarity, MAX_WARMUP_REVIEWS } from "./review.js";
+import { findKnownPhrase, phraseSimilarity, MAX_WARMUP_REVIEWS } from "./known-phrase.js";
 import { quotesStayTrue } from "./quotes.js";
 import { pieceOfLine, quotesOnScript, targetVocabulary, type TargetVocabulary } from "./on-script.js";
 import { LEARNER_PLACEHOLDER } from "./learner-name.js";
