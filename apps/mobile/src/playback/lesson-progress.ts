@@ -1,3 +1,5 @@
+import type { Lesson } from "@resolingo/shared";
+
 /**
  * Where the learner stopped in each lesson, so reopening it picks up there.
  *
@@ -56,6 +58,13 @@ export function progressRatio(progress: LessonProgress | undefined): number | nu
 export function remainingLabel(progress: LessonProgress): string {
   const leftMs = Math.max(0, progress.durationMs - progress.positionMs);
   return `${Math.max(1, Math.ceil(leftMs / 60_000))} min left`;
+}
+
+/** Use the audio manifest, or the available timing data on older lessons. */
+export function lessonDurationLabel(lesson: Pick<Lesson, "manifest" | "segments">, savedDurationMs?: number): string | undefined {
+  const totalMs = lesson.manifest?.totalDurationMs || savedDurationMs ||
+    lesson.segments.reduce((total, segment) => total + (segment.durationMs ?? 0), 0);
+  return totalMs > 0 ? `${Math.max(1, Math.round(totalMs / 60_000))} min` : undefined;
 }
 
 function validEntry(value: unknown): LessonProgress | null {

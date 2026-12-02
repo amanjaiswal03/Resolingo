@@ -9,6 +9,7 @@
     "packages/*"
   ],
   "scripts": {
+    "postinstall": "patch-package",
     "build": "npm run build -w @resolingo/shared && npm run build -w @resolingo/functions",
     "typecheck": "npm run typecheck -w @resolingo/shared && npm run typecheck -w @resolingo/functions && npm run typecheck -w @resolingo/mobile",
     "test": "npm run test -w @resolingo/shared && npm run test -w @resolingo/functions && npm run test -w @resolingo/mobile",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "firebase-tools": "^14.17.0",
+    "patch-package": "^8.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },

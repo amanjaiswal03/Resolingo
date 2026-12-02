@@ -6,8 +6,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 export const MINI_PLAYER_HEIGHT = 76;
 export const TAB_BAR_HEIGHT = 52;
 
+export type LessonPlaybackState = "loading" | "playing" | "paused" | "finished";
+
+type PlayerControls = { pause: () => void; play: () => void };
+
 type Playback = {
   lessonId: string | null;
+  playbackState: LessonPlaybackState;
   expanded: boolean;
   /** Space screens should keep clear above the docked bar. */
   contentInset: number;
@@ -21,7 +26,9 @@ type Playback = {
   collapse: () => void;
   close: () => void;
   pause: () => void;
-  registerPause: (handler: () => void) => () => void;
+  continueLesson: (id: string) => void;
+  registerControls: (id: string, controls: PlayerControls) => () => void;
+  reportPlaybackState: (id: string, state: LessonPlaybackState) => void;
   stopExample: () => void;
   registerExamplePause: (handler: () => void) => () => void;
 };
@@ -45,11 +52,12 @@ export function PlaybackProvider({ children }: PropsWithChildren) {
   const segments = useSegments();
   const insets = useSafeAreaInsets();
   const [lessonId, setLessonId] = useState<string | null>(null);
+  const [playbackState, setPlaybackState] = useState<LessonPlaybackState>("loading");
   const [expanded, setExpanded] = useState(false);
   const [openedLessonIds, setOpenedLessonIds] = useState<ReadonlySet<string>>(new Set());
   const [openedLessonsReady, setOpenedLessonsReady] = useState(false);
   const lessonIdRef = useRef<string | null>(null);
-  const pauseRef = useRef<(() => void) | null>(null);
+  const controlsRef = useRef<{ id: string; controls: PlayerControls } | null>(null);
   const examplePauseRef = useRef<(() => void) | null>(null);
   const openedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -75,6 +83,7 @@ export function PlaybackProvider({ children }: PropsWithChildren) {
   }, []);
   const open = useCallback((id: string, options?: { expand?: boolean }) => {
     const expand = options?.expand ?? true;
+    if (lessonIdRef.current !== id) setPlaybackState("loading");
     lessonIdRef.current = id;
     setLessonId(id);
     setExpanded(expand);
@@ -85,15 +94,24 @@ export function PlaybackProvider({ children }: PropsWithChildren) {
   const close = useCallback(() => {
     lessonIdRef.current = null;
     setLessonId(null);
+    setPlaybackState("loading");
     setExpanded(false);
   }, []);
-  const registerPause = useCallback((handler: () => void) => {
-    pauseRef.current = handler;
+  const registerControls = useCallback((id: string, controls: PlayerControls) => {
+    const registration = { id, controls };
+    controlsRef.current = registration;
     return () => {
-      if (pauseRef.current === handler) pauseRef.current = null;
+      if (controlsRef.current === registration) controlsRef.current = null;
     };
   }, []);
-  const pause = useCallback(() => pauseRef.current?.(), []);
+  const pause = useCallback(() => controlsRef.current?.controls.pause(), []);
+  const continueLesson = useCallback((id: string) => {
+    const active = controlsRef.current;
+    if (lessonIdRef.current === id && active?.id === id) active.controls.play();
+  }, []);
+  const reportPlaybackState = useCallback((id: string, state: LessonPlaybackState) => {
+    if (lessonIdRef.current === id) setPlaybackState(state);
+  }, []);
   const stopExample = useCallback(() => examplePauseRef.current?.(), []);
   const registerExamplePause = useCallback((handler: () => void) => {
     examplePauseRef.current = handler;
@@ -106,8 +124,8 @@ export function PlaybackProvider({ children }: PropsWithChildren) {
   const dockBottom = showingBar ? (onTabs ? TAB_BAR_HEIGHT : insets.bottom) : 0;
   const contentInset = showingBar ? MINI_PLAYER_HEIGHT + (onTabs ? 0 : insets.bottom) : 0;
   const value = useMemo(
-    () => ({ lessonId, expanded, contentInset, dockBottom, open, openedLessonIds, openedLessonsReady, expand, collapse, close, pause, registerPause, stopExample, registerExamplePause }),
-    [close, collapse, contentInset, dockBottom, expand, expanded, lessonId, open, openedLessonIds, openedLessonsReady, pause, registerExamplePause, registerPause, stopExample],
+    () => ({ lessonId, playbackState, expanded, contentInset, dockBottom, open, openedLessonIds, openedLessonsReady, expand, collapse, close, pause, continueLesson, registerControls, reportPlaybackState, stopExample, registerExamplePause }),
+    [close, collapse, contentInset, continueLesson, dockBottom, expand, expanded, lessonId, open, openedLessonIds, openedLessonsReady, pause, playbackState, registerControls, registerExamplePause, reportPlaybackState, stopExample],
   );
   return <PlaybackContext.Provider value={value}>{children}</PlaybackContext.Provider>;
 }

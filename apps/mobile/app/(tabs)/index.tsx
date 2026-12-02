@@ -3,7 +3,6 @@ import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
-import type { LessonType } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
@@ -11,9 +10,9 @@ import { TodaySkeleton } from "@/components/Skeleton";
 import { PressableScale } from "@/components/PressableScale";
 import { Screen } from "@/components/Screen";
 import { Body, Title } from "@/components/Typography";
-import { countsTowardCap, pickCardState } from "@/home/lesson-of-the-day";
-import { TodayHero, TodayHeroPlaceholder } from "@/home/TodayHero";
-import { newLessonsLeftLabel, todayHero } from "@/home/today-hero";
+import { countsTowardCap, isPreparingLesson, pickCardState } from "@/home/lesson-of-the-day";
+import { TodayDeck } from "@/home/TodayDeck";
+import { dailyCardId, newLessonsLeftLabel, pendingCardId, todayDeck, type DailyLessonType, type PendingTodayLesson } from "@/home/today-hero";
 import { useLessonOfTheDay } from "@/home/use-lesson-of-the-day";
 import { HOW_WOULD_YOU_SAY_ENABLED, showHowWouldYouSayLesson } from "@/features";
 import { dailyCapBlocksStart, lessonsReadyToday } from "@/home/daily-quota";
@@ -27,8 +26,6 @@ import { report, track } from "@/services/telemetry";
 import { useSession } from "@/session/SessionProvider";
 import { useTheme } from "@/theme/tokens";
 
-type DailyLessonType = Exclude<LessonType, "phrase">;
-
 function dateInZone(zone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts();
   const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -40,7 +37,7 @@ export default function HomeScreen() {
   const { lessons, loading, error: lessonsError, retry: retryLessons, heldReadyDates, closeOpenRow } = useLessonList();
   const router = useRouter();
   const theme = useTheme();
-  const { open, openedLessonIds, openedLessonsReady } = usePlayback();
+  const { open, continueLesson } = usePlayback();
   const [starting, setStarting] = useState<DailyLessonType | null>(null);
   const [recordedReady, setRecordedReady] = useState(0);
   useEffect(() => {
@@ -65,19 +62,23 @@ export default function HomeScreen() {
   const capReached = dailyCapBlocksStart(used, unlimited);
   const pickState = pick ? pickCardState({ pick, lessons, capReached }) : undefined;
   const visible = useMemo(() => lessons.filter((lesson) => showHowWouldYouSayLesson(lesson.type)), [lessons]);
-  const active = visible.find((lesson) => ["queued", "generating_content", "synthesizing_audio"].includes(lesson.status));
-  // The lesson the learner just started here. Today shows its progress in the
-  // main card and opens the player when it's ready, so there's no waiting screen.
-  const [pending, setPending] = useState<{ lessonId: string; type: DailyLessonType } | null>(null);
-  const hero = useMemo(() => todayHero({
+  const active = visible.some((lesson) => isPreparingLesson(lesson.status));
+  const [pending, setPending] = useState<PendingTodayLesson | null>(null);
+  const [selection, setSelection] = useState<{ date: string; cardId: string } | null>(null);
+  const [dismissedFailures, setDismissedFailures] = useState<ReadonlySet<string>>(() => new Set());
+  const cards = useMemo(() => todayDeck({
     pick,
     pending,
     pickLoading: daily.loading,
     lessons: visible,
     today,
+    targetLanguage: profile?.targetLanguage,
     capReached,
-    openedLessonIds: openedLessonsReady ? openedLessonIds : null,
-  }), [capReached, daily.loading, openedLessonIds, openedLessonsReady, pending, pick, today, visible]);
+    dismissedFailures,
+  }), [capReached, daily.loading, dismissedFailures, pending, pick, profile?.targetLanguage, today, visible]);
+  const selectedId = selection?.date === today && cards.some((card) => card.id === selection.cardId)
+    ? selection.cardId : cards[0]!.id;
+  const selectCard = (cardId: string) => setSelection({ date: today, cardId });
   const [chooserOpen, setChooserOpen] = useState(false);
   const focused = useRef(true);
   useFocusEffect(useCallback(() => {
@@ -85,15 +86,17 @@ export default function HomeScreen() {
     return () => { focused.current = false; };
   }, []));
   const pendingStatus = pending ? visible.find((lesson) => lesson.id === pending.lessonId)?.status : undefined;
-  const autoOpened = useRef<string | null>(null);
   useEffect(() => {
-    if (!pending || pendingStatus !== "ready" || autoOpened.current === pending.lessonId) return;
-    autoOpened.current = pending.lessonId;
-    // Play it straight away if the learner is still on Today. Otherwise the card waits with a Play button.
-    if (focused.current) open(pending.lessonId, { expand: true });
-  }, [open, pending, pendingStatus]);
-  const startDisabled = Boolean(starting || active) || capReached;
+    if (!pending || pending.date !== today || (pendingStatus !== "ready" && pendingStatus !== "failed")) return;
+    if (pendingStatus === "ready" && focused.current && selectedId === pendingCardId(pending)) {
+      open(pending.lessonId, { expand: true });
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the live lesson now owns this card
+    setPending((current) => current?.lessonId === pending.lessonId ? null : current);
+  }, [open, pending, pendingStatus, selectedId, today]);
   const [startingPick, setStartingPick] = useState(false);
+  const requesting = startingPick || Boolean(starting);
+  const startDisabled = requesting || active || capReached;
   const openPick = () => {
     if (!pick || !pickState || startingPick) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -109,13 +112,14 @@ export default function HomeScreen() {
     const lessonId = Crypto.randomUUID();
     setStartingPick(true);
     daily.markStarted(lessonId);
-    setPending({ lessonId, type: pick.type });
+    selectCard(dailyCardId(today));
+    setPending({ lessonId, type: pick.type, date: today, fromPick: true });
     void (async () => {
       try {
         const result = await api.createDailyLesson(pick.type, lessonId, { lessonOfTheDay: true });
         if (result.lessonId !== lessonId) {
           daily.markStarted(result.lessonId);
-          setPending({ lessonId: result.lessonId, type: pick.type });
+          setPending({ lessonId: result.lessonId, type: pick.type, date: today, fromPick: true });
         }
         if (profile?.telemetryConsent) await track("lesson_requested", { type: pick.type, source: pick.kind === "welcome" ? "welcome" : "lesson_of_the_day" });
       } catch (error) {
@@ -131,24 +135,28 @@ export default function HomeScreen() {
     const lessonId = Crypto.randomUUID();
     setStarting(type);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setPending({ lessonId, type });
+    selectCard(lessonId);
+    setPending({ lessonId, type, date: today, fromPick: false });
     setChooserOpen(false);
     void (async () => {
       try {
         const result = await api.createDailyLesson(type, lessonId);
-        if (result.lessonId !== lessonId) setPending({ lessonId: result.lessonId, type });
+        if (result.lessonId !== lessonId) {
+          setPending({ lessonId: result.lessonId, type, date: today, fromPick: false });
+          setSelection((current) => current?.cardId === lessonId ? { date: today, cardId: result.lessonId } : current);
+        }
         if (profile?.telemetryConsent) await track("lesson_requested", { type });
       } catch (error) {
         report(error);
         setPending(null);
+        setSelection((current) => current?.cardId === lessonId ? { date: today, cardId: selectedId } : current);
         Alert.alert("Couldn’t start a lesson", error instanceof Error ? error.message : "Please try again.");
       } finally { setStarting(null); }
     })();
   };
-  const retryPending = () => {
-    if (!pending) return;
+  const retryLesson = (lessonId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    void api.retryFailedLesson(pending.lessonId).catch((error: unknown) => {
+    void api.retryFailedLesson(lessonId).catch((error: unknown) => {
       report(error);
       Alert.alert("Couldn’t try again", error instanceof Error ? error.message : "Please try again.");
     });
@@ -156,7 +164,6 @@ export default function HomeScreen() {
   if (!profile && profileError) return <Screen><ErrorState onRetry={retryProfile} /></Screen>;
   if (loading || !profile) return <TodaySkeleton />;
   const greeting = greetingFor(hourInZone(profile.timezone));
-  const showChooser = hero.kind === "pick" || hero.kind === "fresh" || hero.kind === "done" || hero.kind === "ready";
   return (
     <Screen onScrollBeginDrag={closeOpenRow} style={styles.content}>
       <LessonRowDismiss />
@@ -169,33 +176,34 @@ export default function HomeScreen() {
           <Button label="Try again" variant="secondary" onPress={retryLessons} />
         </Card>
       ) : null}
-      {hero.kind === "loading" ? <TodayHeroPlaceholder /> : (
-        <TodayHero
-          hero={hero}
-          nativeLanguage={profile.nativeLanguage}
-          targetLanguage={profile.targetLanguage}
-          starting={startingPick || Boolean(starting)}
-          actions={{
-            startPick: openPick,
-            startFresh: start,
-            play: (lessonId) => open(lessonId, { expand: true }),
-            retry: retryPending,
-            dismiss: () => setPending(null),
-            chooseAnother: () => setChooserOpen(true),
-          }}
-        />
-      )}
-      {showChooser ? (
-        <LessonChooser
-          open={chooserOpen}
-          onToggle={() => setChooserOpen((value) => !value)}
-          starting={starting}
-          disabled={startDisabled}
-          quotaLine={newLessonsLeftLabel(used, unlimited)}
-          onStart={start}
-          onPressIn={closeOpenRow}
-        />
-      ) : null}
+      <TodayDeck
+        cards={cards}
+        selectedId={selectedId}
+        onSelect={selectCard}
+        nativeLanguage={profile.nativeLanguage}
+        targetLanguage={profile.targetLanguage}
+        starting={requesting}
+        busy={active}
+        actions={{
+          startPick: openPick,
+          startNext: start,
+          play: (lessonId) => {
+            open(lessonId, { expand: true });
+            continueLesson(lessonId);
+          },
+          retry: retryLesson,
+          dismiss: (lessonId) => setDismissedFailures((current) => new Set([...current, lessonId])),
+        }}
+      />
+      <LessonChooser
+        open={chooserOpen}
+        onToggle={() => setChooserOpen((value) => !value)}
+        starting={starting}
+        disabled={startDisabled}
+        quotaLine={newLessonsLeftLabel(used, unlimited)}
+        onStart={start}
+        onPressIn={closeOpenRow}
+      />
       {HOW_WOULD_YOU_SAY_ENABLED ? (
         <PressableScale onPressIn={closeOpenRow} onPress={() => router.push("/say")} accessibilityRole="button" accessibilityLabel="How would you say" style={styles.above}>
           <View style={[styles.sayCard, { backgroundColor: theme.coral }]}>

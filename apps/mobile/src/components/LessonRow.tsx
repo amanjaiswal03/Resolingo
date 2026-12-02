@@ -6,7 +6,7 @@ import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture
 import { runOnJS, useAnimatedReaction, type SharedValue } from "react-native-reanimated";
 import { lessonCanBeDeleted, type Lesson } from "@resolingo/shared";
 import { useLessonDelete } from "@/lessons/delete-lesson";
-import { progressRatio, remainingLabel, type LessonProgress } from "@/playback/lesson-progress";
+import { lessonDurationLabel, progressRatio, remainingLabel, type LessonProgress } from "@/playback/lesson-progress";
 import { useLessonProgress } from "@/playback/LessonProgressProvider";
 import { usePlayback } from "@/playback/PlaybackProvider";
 import { percentWidth } from "@/lesson/navigation";
@@ -45,10 +45,9 @@ function DeleteAction({ translation, onArmed, onPress }: { translation: SharedVa
 }
 
 function metaLine(lesson: Lesson, saved?: LessonProgress): string {
-  const minutes = lesson.manifest?.totalDurationMs ? ` · ${Math.max(1, Math.round(lesson.manifest.totalDurationMs / 60_000))} min` : "";
   if (lesson.status !== "ready") return `${statusLabel[lesson.status]} · ${kindLabel[lesson.type]}`;
-  if (saved) return `${kindLabel[lesson.type]} · ${remainingLabel(saved)}`;
-  return `${kindLabel[lesson.type]}${minutes}`;
+  const time = saved ? remainingLabel(saved) : lessonDurationLabel(lesson);
+  return time ? `${kindLabel[lesson.type]} · ${time}` : kindLabel[lesson.type];
 }
 
 export function LessonRow({ lesson }: { lesson: Lesson }) {

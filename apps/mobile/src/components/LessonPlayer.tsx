@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { Asset } from "expo-asset";
 import {
@@ -86,7 +86,7 @@ export function LessonPlayer({
 }) {
 	const theme = useTheme();
 	const insets = useSafeAreaInsets();
-	const { registerPause, stopExample } = usePlayback();
+	const { registerControls, reportPlaybackState, stopExample } = usePlayback();
 	const playable = useMemo(
 		() => playbackClips(lesson.segments),
 		[lesson.segments],
@@ -166,6 +166,8 @@ export function LessonPlayer({
 	const playing = status.playing || feedbackPlaying;
 	const loadingAudio = playable.length > 0 && !playing && !status.error && status.playbackState !== "failed" &&
 		(opening || status.timeControlStatus === "waitingToPlayAtSpecifiedRate");
+	const playbackState = playing ? "playing" : loadingAudio ? "loading" : finished ? "finished" : "paused";
+	useEffect(() => reportPlaybackState(lesson.id, playbackState), [lesson.id, playbackState, reportPlaybackState]);
 	const playLabel = loadingAudio ? "Loading lesson audio" : playing ? "Pause" : "Play";
 	const pauseLesson = useCallback(() => {
 		autoPlay.current = false;
@@ -173,7 +175,6 @@ export function LessonPlayer({
 		cancelFeedback();
 		player.pause();
 	}, [cancelFeedback, player]);
-	useEffect(() => registerPause(pauseLesson), [pauseLesson, registerPause]);
 	useEffect(() => {
 		if (!status.playing) return;
 		// eslint-disable-next-line react-hooks/set-state-in-effect -- remember that the native player has started
@@ -532,6 +533,12 @@ export function LessonPlayer({
 			player.play();
 		}
 	};
+	const continueFromCard = useEffectEvent(() => {
+		if (playing || loadingAudio) return;
+		if (finished) startOver();
+		else toggle();
+	});
+	useEffect(() => registerControls(lesson.id, { pause: pauseLesson, play: () => continueFromCard() }), [lesson.id, pauseLesson, registerControls]);
 	const enableNow = () => enableChecks(undefined, { confirm: false });
 	const showStartOver = resumedFromMs != null && !startOverDismissed && shownElapsed < resumedFromMs + 20_000;
 	if (mode === "mini") {

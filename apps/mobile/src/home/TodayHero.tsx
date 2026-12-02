@@ -1,28 +1,82 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { languageById, type LanguageId, type LessonType } from "@resolingo/shared";
+import { languageById, type LanguageId, type Lesson, type LessonType } from "@resolingo/shared";
 import { LessonArtwork } from "@/components/LessonArtwork";
 import { PressableScale } from "@/components/PressableScale";
 import { generationSteps } from "@/lesson/lesson-flow";
 import { percentWidth } from "@/lesson/navigation";
-import { progressRatio, remainingLabel } from "@/playback/lesson-progress";
+import { lessonDurationLabel, progressRatio, remainingLabel } from "@/playback/lesson-progress";
 import { useLessonProgress } from "@/playback/LessonProgressProvider";
+import { usePlayback } from "@/playback/PlaybackProvider";
 import { useTheme } from "@/theme/tokens";
+import { DAILY_LESSON_CAP } from "./daily-quota";
 import { pickDateLabel, typeLabel } from "./lesson-of-the-day";
-import { preparingLine, type TodayHero as HeroState } from "./today-hero";
+import type { TodayCardBackground } from "./today-card-background";
+import { preparingLine, todayPlaybackLabel, type TodayHero as HeroState } from "./today-hero";
 
 const INK = "#08152F";
 const WHITE = "#FFFFFF";
 const SOFT = "rgba(255,255,255,0.8)";
 const FAINT = "rgba(255,255,255,0.18)";
 const MINT = "#66E0C2";
+const TITLE_LINES = 3;
+const TITLE_LINE_HEIGHT = 33;
+const TITLE_FONT_SCALE_LIMIT = 1.4;
+const HINT_LINE_HEIGHT = 18;
+const HINT_FONT_SCALE_LIMIT = 1.5;
 
-/** Every gradient starts from deep navy so the card sits well on both the light and the dark background. */
-const GRADIENT = {
-  conversation: ["#08152F", "#133A62", "#0B7A6B"],
-  grammar: ["#08152F", "#1B2F63", "#3E4FA8"],
-  welcome: ["#0B7A6B", "#0B4F5C", "#08152F"],
-  calm: ["#08152F", "#0F2A4A", "#0B5C55"],
+const LISTENING_HINTS = {
+  conversation: [
+    "Try answering at the pause before you hear the model.",
+    "Listen for a phrase you could use in a real conversation.",
+    "Notice how the speakers take turns.",
+    "Try matching the rhythm of a line you hear.",
+  ],
+  grammar: [
+    "Listen for what stays the same across the examples.",
+    "Use the pattern to make a sentence of your own.",
+    "Think of the next word before the model says it.",
+    "Try changing one word in an example sentence.",
+  ],
+  phrase: [
+    "Say the phrase with the speaker, then from memory.",
+    "Picture a situation where you’d use this phrase.",
+    "Listen for which words the speaker stresses.",
+    "Say the phrase at a comfortable pace.",
+  ],
+} as const satisfies Record<LessonType, readonly [string, ...string[]]>;
+
+const SAVED_HINTS = [
+  "Your place is saved. Try recalling the last line.",
+  "Before you play, recall one thing you picked up.",
+  "Think of a phrase you heard before you continue.",
+  "Try remembering the last example before you listen.",
+] as const;
+
+const REPLAY_HINTS = [
+  "Replay and answer before you hear the model.",
+  "Try saying one line from memory before you replay.",
+  "On your next listen, focus on a line you found tricky.",
+  "Choose one phrase you’d like to use this week.",
+] as const;
+
+const ACTIVE_HINTS = {
+  "Loading lesson…": "You can keep browsing while the audio loads.",
+  Playing: "Open the player for the transcript and controls.",
+  "Resume lesson": "Recall the last line you heard before you resume.",
+} as const;
+
+const RETRY_HINT = "Failed attempts don’t count toward your daily limit.";
+
+const NEXT_LESSON_COPY = {
+  conversation: {
+    title: "Practice an everyday conversation",
+    description: "Listen to a short scene and practice what you’d say in reply.",
+  },
+  grammar: {
+    title: "Put a grammar pattern to work",
+    description: "Learn one useful pattern and try it in sentences of your own.",
+  },
 } as const;
 
 const WELCOME_POINTS = [
@@ -37,45 +91,66 @@ function languageName(id: LanguageId): string {
 
 export type HeroActions = {
   startPick: () => void;
-  startFresh: (type: Exclude<LessonType, "phrase">) => void;
+  startNext: (type: Exclude<LessonType, "phrase">) => void;
   play: (lessonId: string) => void;
-  retry: () => void;
-  dismiss: () => void;
-  chooseAnother: () => void;
+  retry: (lessonId: string) => void;
+  dismiss: (lessonId: string) => void;
 };
 
-/**
- * The single card at the top of Today. It always shows one clear next step:
- * start today's lesson, watch it being prepared, play it, or come back tomorrow.
- */
-export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, actions }: {
+export type PlayableSection = "header" | "title";
+
+type PlayableAlignment = {
+  extraSpace: number;
+  measure: (section: PlayableSection, height: number) => void;
+};
+
+export function TodayHero({ hero, background, hintIndex, nativeLanguage, targetLanguage, starting, busy, actions, playableAlignment }: {
   hero: Exclude<HeroState, { kind: "loading" }>;
+  background: TodayCardBackground;
+  hintIndex: number;
   nativeLanguage: LanguageId;
   targetLanguage: LanguageId;
   starting: boolean;
+  busy: boolean;
   actions: HeroActions;
+  playableAlignment: PlayableAlignment;
 }) {
   switch (hero.kind) {
     case "pick": {
       const { pick } = hero;
       const welcome = pick.kind === "welcome";
+      const hint = hero.blocked ? "New lessons are available again tomorrow."
+        : hero.retry ? RETRY_HINT
+        : welcome ? "Set aside a few minutes to focus on the audio."
+        : "It usually takes about a minute to prepare.";
       return (
-        <Shell colors={welcome ? GRADIENT.welcome : GRADIENT[pick.type]} accent={welcome ? MINT : undefined} art={pick.type}>
-          <Eyebrow label={welcome ? "Your first lesson" : "Today’s lesson"} side={welcome ? undefined : pickDateLabel(pick.date)} />
+        <Shell
+          background={background}
+          hint={hint}
+          action={
+            <PrimaryButton
+              label={hero.blocked ? "Daily limit reached" : starting ? "Starting…" : busy ? "Another lesson is preparing" : hero.retry ? "Try again" : welcome ? "Start my first lesson" : "Start lesson"}
+              disabled={hero.blocked || starting || busy}
+              onPress={actions.startPick}
+              accessibilityLabel={hero.blocked ? `Daily limit reached. ${pick.title}` : `${hero.retry ? "Try again" : "Start lesson"}: ${pick.title}`}
+            />
+          }
+        >
+          <CardHeader
+            label={welcome ? "Your first lesson" : "Lesson of the day"}
+            side={welcome ? undefined : pickDateLabel(pick.date)}
+            type={pick.type}
+            level={welcome ? undefined : pick.level}
+          />
           {welcome ? (
             <View style={styles.chips} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Chip label={languageName(nativeLanguage)} ghost />
+              <Chip label={languageName(nativeLanguage)} />
               <Text style={styles.arrow}>→</Text>
               <Chip label={languageName(targetLanguage)} color={MINT} />
             </View>
-          ) : (
-            <View style={styles.chips}>
-              <Chip label={typeLabel[pick.type]} type={pick.type} />
-              <Chip label={pick.level} ghost />
-            </View>
-          )}
+          ) : null}
           <View style={styles.copy}>
-            <Text style={styles.title} maxFontSizeMultiplier={1.4} numberOfLines={3}>{pick.title}</Text>
+            <CardTitle>{pick.title}</CardTitle>
             <Text style={styles.body} maxFontSizeMultiplier={1.5}>{pick.why}</Text>
           </View>
           {welcome ? (
@@ -88,121 +163,167 @@ export function TodayHero({ hero, nativeLanguage, targetLanguage, starting, acti
               ))}
             </View>
           ) : null}
-          <PrimaryButton
-            label={hero.retry ? "Try again" : starting ? "Starting…" : welcome ? "Start my first lesson" : "Start lesson"}
-            disabled={starting}
-            onPress={actions.startPick}
-            accessibilityLabel={`${hero.retry ? "Try again" : "Start lesson"}: ${pick.title}`}
-          />
-          <Text style={styles.footnote} maxFontSizeMultiplier={1.5}>
-            {hero.retry ? "The last try didn’t finish. It didn’t use one of today’s lessons." : "We’ll prepare it for you in about a minute. Then you listen and answer out loud for 5 to 8 minutes."}
-          </Text>
         </Shell>
       );
     }
-    case "fresh":
+    case "next": {
+      const { title, description } = NEXT_LESSON_COPY[hero.type];
+      const creating = !hero.blocked && (busy || starting);
+      const label = creating ? "Another lesson is preparing" : "Create lesson";
+      const hint = hero.blocked ? "You can make another new lesson tomorrow."
+        : creating ? "You can create this lesson when the current one is ready."
+        : "It usually takes about a minute to prepare.";
+      const onCreate = () => {
+        if (hero.blocked) {
+          Alert.alert("You’re out of lessons for today", `You’ve reached your limit of ${DAILY_LESSON_CAP} new lessons. Come back tomorrow to create another.`);
+          return;
+        }
+        actions.startNext(hero.type);
+      };
       return (
-        <Shell colors={GRADIENT.conversation} art="conversation">
-          <Eyebrow label="Today’s lesson" />
+        <Shell
+          background={background}
+          hint={hint}
+          action={
+            <PrimaryButton
+              label={label}
+              icon={hero.blocked ? "🔒" : creating ? undefined : "+"}
+              disabled={creating}
+              onPress={onCreate}
+              accessibilityLabel={hero.blocked ? "Create lesson locked. Daily limit reached." : label}
+            />
+          }
+        >
+          <CardHeader label="Next lesson" type={hero.type} />
           <View style={styles.copy}>
-            <Text style={styles.title} maxFontSizeMultiplier={1.4}>A fresh everyday conversation</Text>
-            <Text style={styles.body} maxFontSizeMultiplier={1.5}>Two people talk through a real situation at your level.</Text>
+            <CardTitle>{title}</CardTitle>
+            <Text style={styles.body} maxFontSizeMultiplier={1.5}>{description}</Text>
           </View>
-          <PrimaryButton label={starting ? "Starting…" : "Start lesson"} disabled={starting} onPress={() => actions.startFresh("conversation")} />
-          <Text style={styles.footnote} maxFontSizeMultiplier={1.5}>We’ll prepare it for you in about a minute. Then you listen and answer out loud for 5 to 8 minutes.</Text>
         </Shell>
       );
+    }
     case "preparing":
-      return <Preparing hero={hero} />;
+      return <Preparing hero={hero} background={background} />;
     case "failed":
       return (
-        <Shell colors={GRADIENT.calm} art="preparing">
-          <Eyebrow label="Lesson didn’t finish" />
-          <View style={styles.copy}>
-            <Text style={styles.title} maxFontSizeMultiplier={1.4}>Something went wrong while making your lesson</Text>
-            <Text style={styles.body} maxFontSizeMultiplier={1.5}>It didn’t use one of today’s lessons. Try again and we’ll start it over.</Text>
-          </View>
-          <PrimaryButton label="Try again" onPress={actions.retry} />
-          <QuietButton label="Not now" onPress={actions.dismiss} />
+        <Shell
+          background={background}
+          hint={RETRY_HINT}
+          action={
+            <>
+              <PrimaryButton label="Try again" disabled={starting || busy} onPress={() => actions.retry(hero.lesson.id)} />
+              <QuietButton label="Not now" onPress={() => actions.dismiss(hero.lesson.id)} />
+            </>
+          }
+        >
+          <CardHeader label="Lesson didn’t finish" type={hero.lesson.type} />
+          <CardTitle>{hero.lesson.title === "Preparing your lesson" ? "Your lesson" : hero.lesson.title}</CardTitle>
         </Shell>
       );
     case "ready":
-      return <Ready hero={hero} onPlay={() => actions.play(hero.lesson.id)} />;
     case "done":
-      return (
-        <Shell colors={GRADIENT.calm} art="rest">
-          <Eyebrow label="Done for today" tick />
-          <View style={styles.copyRow}>
-            <View style={[styles.copy, styles.flex]}>
-              <Text style={styles.title} maxFontSizeMultiplier={1.4}>Nice work. Today’s lesson is done.</Text>
-              <Text style={styles.body} maxFontSizeMultiplier={1.5} numberOfLines={2}>{hero.lesson.title}</Text>
-            </View>
-            {hero.lesson.artworkPath ? <LessonArtwork lesson={hero.lesson} size={72} radius={16} /> : null}
-          </View>
-          <PrimaryButton label="Start another lesson" onPress={actions.chooseAnother} />
-          <QuietButton label="Play it again" onPress={() => actions.play(hero.lesson.id)} />
-        </Shell>
-      );
+      return <Playable hero={hero} background={background} hintIndex={hintIndex} alignment={playableAlignment} onPlay={() => actions.play(hero.lesson.id)} />;
     case "capped":
       return (
-        <Shell colors={GRADIENT.calm} art="rest">
-          <Eyebrow label="See you tomorrow" tick />
+        <Shell
+          background={background}
+          hint="Replay and try saying the answers from memory."
+          action={<PrimaryButton label="Replay your last lesson" onPress={() => actions.play(hero.lastLesson.id)} accessibilityLabel={`Replay ${hero.lastLesson.title}`} />}
+        >
+          <CardHeader label="See you tomorrow" type={hero.lastLesson.type} tick />
           <View style={styles.copy}>
-            <Text style={styles.title} maxFontSizeMultiplier={1.4}>That’s all for new lessons today</Text>
-            <Text style={styles.body} maxFontSizeMultiplier={1.5}>A fresh lesson will be waiting tomorrow. Replaying is a great way to lock in what you learned.</Text>
+            <CardTitle>That’s all for new lessons today</CardTitle>
+            <Text style={styles.body} maxFontSizeMultiplier={1.5}>A fresh lesson will be waiting tomorrow.</Text>
           </View>
-          {hero.lastLesson ? <PrimaryButton label="Replay your last lesson" onPress={() => hero.lastLesson && actions.play(hero.lastLesson.id)} accessibilityLabel={`Replay ${hero.lastLesson.title}`} /> : null}
         </Shell>
       );
   }
 }
 
-function Preparing({ hero }: { hero: Extract<HeroState, { kind: "preparing" }> }) {
+function Preparing({ hero, background }: { hero: Extract<HeroState, { kind: "preparing" }>; background: TodayCardBackground }) {
   const steps = generationSteps(hero.status);
   return (
-    <View accessible accessibilityLabel={`Preparing your lesson, ${hero.progress}%. ${preparingLine(hero.status)}. It will start playing when it’s ready.`} accessibilityState={{ busy: true }} accessibilityLiveRegion="polite" style={styles.press}>
-      <LinearGradient colors={hero.welcome ? GRADIENT.welcome : GRADIENT.calm} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
-        <CardArt kind="preparing" accent={MINT} />
-        <Eyebrow label={hero.welcome ? "Preparing your first lesson" : "Preparing your lesson"} side={`${hero.progress}% done`} />
-        <Text style={styles.title} maxFontSizeMultiplier={1.4} numberOfLines={3}>{hero.title}</Text>
-        <View style={styles.track}><View style={[styles.fill, { width: percentWidth(Math.max(4, hero.progress)) }]} /></View>
-        <View style={styles.steps} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {steps.map((step) => (
-            <View key={step.label} style={styles.step}>
-              <View style={[styles.stepMark, step.state === "done" ? styles.stepDone : step.state === "active" ? styles.stepActive : styles.stepTodo]}>
-                {step.state === "done" ? <Text style={styles.stepTick}>✓</Text> : null}
-                {step.state === "active" ? <View style={styles.stepDot} /> : null}
-              </View>
-              <Text style={[styles.stepText, step.state === "todo" ? styles.stepTextTodo : step.state === "active" ? styles.stepTextActive : null]} maxFontSizeMultiplier={1.5}>{step.label}</Text>
+    <Shell background={background} hint="You can come back when the lesson is ready." busyLabel={`${lessonTypeName(hero.type)}. ${hero.title}, ${hero.progress}% prepared. ${preparingLine(hero.status)}.`}>
+      <CardHeader label={hero.welcome ? "Preparing your first lesson" : hero.fromPick ? "Lesson of the day" : "Preparing your lesson"} side={`${hero.progress}% done`} type={hero.type} />
+      <CardTitle>{hero.title}</CardTitle>
+      <View style={styles.track}><View style={[styles.fill, { width: percentWidth(Math.max(4, hero.progress)) }]} /></View>
+      <View style={styles.steps} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {steps.map((step) => (
+          <View key={step.label} style={styles.step}>
+            <View style={[styles.stepMark, step.state === "done" ? styles.stepDone : step.state === "active" ? styles.stepActive : styles.stepTodo]}>
+              {step.state === "done" ? <Text style={styles.stepTick}>✓</Text> : null}
+              {step.state === "active" ? <View style={styles.stepDot} /> : null}
             </View>
-          ))}
-        </View>
-        <View style={styles.note}>
-          <Text style={styles.noteText} maxFontSizeMultiplier={1.5}>Usually about a minute. It starts playing as soon as it’s ready. If you leave, it will be waiting right here.</Text>
-        </View>
-      </LinearGradient>
+            <Text style={[styles.stepText, step.state === "todo" ? styles.stepTextTodo : step.state === "active" ? styles.stepTextActive : null]} maxFontSizeMultiplier={1.5}>{step.label}</Text>
+          </View>
+        ))}
+      </View>
+    </Shell>
+  );
+}
+
+function lessonTypeName(type: LessonType): string {
+  return type === "phrase" ? "Phrase practice" : typeLabel[type];
+}
+
+function LessonCardCopy({ lesson, subtitle }: { lesson: Lesson; subtitle?: string | undefined }) {
+  return (
+    <View style={styles.copyRow}>
+      <View style={[styles.copy, styles.flex]}>
+        <CardTitle>{lesson.title}</CardTitle>
+        {subtitle ? <Text style={styles.body} maxFontSizeMultiplier={1.5}>{subtitle}</Text> : null}
+      </View>
+      {lesson.artworkPath || lesson.artworkUrl ? <LessonArtwork lesson={lesson} size={68} radius={16} /> : null}
     </View>
   );
 }
 
-function Ready({ hero, onPlay }: { hero: Extract<HeroState, { kind: "ready" }>; onPlay: () => void }) {
+function Playable({ hero, background, hintIndex, alignment, onPlay }: {
+  hero: Extract<HeroState, { kind: "ready" | "done" }>;
+  background: TodayCardBackground;
+  hintIndex: number;
+  alignment: PlayableAlignment;
+  onPlay: () => void;
+}) {
   const { progress } = useLessonProgress();
+  const { lessonId, playbackState } = usePlayback();
+  const done = hero.kind === "done";
   const saved = progress[hero.lesson.id];
-  const resumable = progressRatio(saved) != null ? saved : undefined;
-  const type = hero.lesson.type === "grammar" ? "grammar" : "conversation";
+  const ratio = done ? null : progressRatio(saved);
+  const positioned = saved && ratio != null;
+  const duration = positioned ? remainingLabel(saved) : lessonDurationLabel(hero.lesson, saved?.durationMs);
+  const label = todayPlaybackLabel(hero.lesson.id, lessonId, playbackState);
+  const playing = label === "Playing";
+  const loading = label === "Loading lesson…";
+  const hints = done ? REPLAY_HINTS : positioned ? SAVED_HINTS : LISTENING_HINTS[hero.lesson.type];
+  const hint = label === "Play lesson" ? hints[hintIndex % hints.length] ?? hints[0] : ACTIVE_HINTS[label];
   return (
-    <Shell colors={GRADIENT[type]} art={type}>
-      <Eyebrow label={resumable ? "Pick up where you stopped" : "Ready to play"} />
-      <View style={styles.copyRow}>
-        <View style={[styles.copy, styles.flex]}>
-          <Text style={styles.title} maxFontSizeMultiplier={1.4} numberOfLines={3}>{hero.lesson.title}</Text>
-          <Text style={styles.body} maxFontSizeMultiplier={1.5}>{resumable ? remainingLabel(resumable) : `${typeLabel[type]} lesson, about 6 minutes`}</Text>
-        </View>
-        {hero.lesson.artworkPath ? <LessonArtwork lesson={hero.lesson} size={84} radius={18} /> : null}
+    <Shell
+      background={background}
+      hint={hint}
+      action={
+        <PrimaryButton
+          label={label}
+          icon={playing ? undefined : "▶"}
+          loading={loading}
+          playing={playing}
+          onPress={onPlay}
+          accessibilityLabel={playing ? `Playing ${hero.lesson.title}. Open player` : `${label}: ${hero.lesson.title}`}
+        />
+      }
+    >
+      <View onLayout={(event) => alignment.measure("header", event.nativeEvent.layout.height)}>
+        <CardHeader label={hero.fromPick ? "Lesson of the day" : done ? "Completed today" : "Today’s lesson"} side={hero.fromPick && done ? "Completed" : undefined} type={hero.lesson.type} tick={done} />
       </View>
-      {resumable ? <View style={styles.track}><View style={[styles.fill, { width: percentWidth(Math.round((progressRatio(resumable) ?? 0) * 100)) }]} /></View> : null}
-      <PrimaryButton label={resumable ? "Resume lesson" : "Play lesson"} icon="▶" onPress={onPlay} accessibilityLabel={`${resumable ? "Resume" : "Play"} ${hero.lesson.title}`} />
-      {resumable ? null : <Text style={styles.footnote} maxFontSizeMultiplier={1.5}>Put your headphones in. At each pause, say the answer out loud.</Text>}
+      <View
+        onLayout={(event) => alignment.measure("title", event.nativeEvent.layout.height)}
+        style={{ marginTop: alignment.extraSpace }}
+      >
+        <LessonCardCopy lesson={hero.lesson} subtitle={duration} />
+      </View>
+      <View style={[styles.track, ratio == null ? styles.hiddenTrack : null]}>
+        {ratio != null ? <View style={[styles.fill, { width: percentWidth(Math.round(ratio * 100)) }]} /> : null}
+      </View>
     </Shell>
   );
 }
@@ -220,18 +341,10 @@ export function TodayHeroPlaceholder() {
   );
 }
 
-type ArtKind = "conversation" | "grammar" | "preparing" | "rest";
-
-/**
- * Quiet line artwork behind the card, drawn with plain views so it needs no
- * images or native modules. Each state has its own motif, kept to the top right
- * so the text stays easy to read:
- * conversation is two overlapping voices with sound rings, grammar is stacked
- * building blocks, preparing is ripples, and a finished day is a rising sun.
- */
-function CardArt({ kind, accent }: { kind: ArtKind; accent: string }) {
+/** Keep the abstract motif in the top-right artwork band. */
+function CardArt({ art, accent }: TodayCardBackground) {
   const line = "rgba(255,255,255,0.14)";
-  if (kind === "conversation") {
+  if (art === "voices") {
     return (
       <View style={styles.art} pointerEvents="none">
         {[150, 210, 270].map((size) => <View key={size} style={[styles.ring, { width: size, height: size, borderRadius: size / 2, right: -size / 2 + 40, top: -size / 2 + 40, borderColor: line }]} />)}
@@ -240,7 +353,7 @@ function CardArt({ kind, accent }: { kind: ArtKind; accent: string }) {
       </View>
     );
   }
-  if (kind === "grammar") {
+  if (art === "blocks") {
     const blocks: [number, number, number][] = [[0, 0, 0.9], [1, 0, 0.35], [1, 1, 0.6], [2, 1, 0.25], [2, 2, 0.45]];
     return (
       <View style={styles.art} pointerEvents="none">
@@ -251,7 +364,7 @@ function CardArt({ kind, accent }: { kind: ArtKind; accent: string }) {
       </View>
     );
   }
-  if (kind === "preparing") {
+  if (art === "ripples") {
     return (
       <View style={styles.art} pointerEvents="none">
         {[70, 130, 190, 250].map((size, index) => <View key={size} style={[styles.ring, { width: size, height: size, borderRadius: size / 2, right: -size / 2 + 36, top: -size / 2 + 36, borderColor: index === 0 ? accent : line, borderWidth: index === 0 ? 2 : 1.5 }]} />)}
@@ -268,43 +381,81 @@ function CardArt({ kind, accent }: { kind: ArtKind; accent: string }) {
   );
 }
 
-function Shell({ colors, art, accent, children }: { colors: readonly [string, string, ...string[]]; art: ArtKind; accent?: string | undefined; children: React.ReactNode }) {
-  const theme = useTheme();
-  const tone = accent ?? (art === "grammar" ? theme.mint : art === "conversation" ? theme.amber : art === "rest" ? theme.amber : MINT);
+function Shell({ background, hint, busyLabel, action, children }: {
+  background: TodayCardBackground;
+  hint: string;
+  busyLabel?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const busy = busyLabel !== undefined ? true : undefined;
   return (
-    <View style={styles.press}>
-      <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
-        <CardArt kind={art} accent={tone} />
+    <View accessible={busy} accessibilityLabel={busyLabel} accessibilityHint={busy ? hint : undefined} accessibilityState={busy ? { busy } : undefined} accessibilityLiveRegion={busy ? "polite" : undefined} style={styles.press}>
+      <LinearGradient colors={background.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.card}>
+        <CardArt {...background} />
         {children}
+        <View style={styles.footer}>
+          {action}
+          <Text style={styles.footnote} maxFontSizeMultiplier={HINT_FONT_SCALE_LIMIT}>{hint}</Text>
+        </View>
       </LinearGradient>
     </View>
   );
 }
 
-/** The label sits in the artwork band at the top left, so the motif on the right never covers text. */
-function Eyebrow({ label, side, tick }: { label: string; side?: string | undefined; tick?: boolean }) {
+function CardTitle({ children }: { children: string }) {
+  return (
+    <Text style={styles.title} maxFontSizeMultiplier={TITLE_FONT_SCALE_LIMIT} numberOfLines={TITLE_LINES} ellipsizeMode="tail" accessibilityLabel={children}>
+      {children}
+    </Text>
+  );
+}
+
+/** Keep the status and lesson type together in the top-left artwork band. */
+function CardHeader({ label, side, type, level, tick }: {
+  label: string;
+  side?: string | undefined;
+  type?: LessonType | undefined;
+  level?: string | undefined;
+  tick?: boolean;
+}) {
+  const theme = useTheme();
+  const typeColor = type === "grammar" ? theme.mint : type === "phrase" ? theme.sky : theme.amber;
   return (
     <View style={styles.topRow}>
       <Text style={styles.eyebrow} maxFontSizeMultiplier={1.4}>{tick ? "✓ " : ""}{label}</Text>
       {side ? <Text style={styles.side} maxFontSizeMultiplier={1.4}>{side}</Text> : null}
+      {type ? (
+        <View style={[styles.chips, styles.typeRow]}>
+          <Chip label={lessonTypeName(type)} color={typeColor} />
+          {level ? <Chip label={level} /> : null}
+        </View>
+      ) : null}
     </View>
   );
 }
 
-function Chip({ label, type, color, ghost }: { label: string; type?: "conversation" | "grammar"; color?: string; ghost?: boolean }) {
-  const theme = useTheme();
-  const background = ghost ? FAINT : color ?? (type === "grammar" ? theme.mint : theme.amber);
+function Chip({ label, color }: { label: string; color?: string }) {
   return (
-    <View style={[styles.chip, { backgroundColor: background }]}>
-      <Text style={[styles.chipText, { color: ghost ? WHITE : INK }]} maxFontSizeMultiplier={1.4}>{label}</Text>
+    <View style={[styles.chip, { backgroundColor: color ?? FAINT }]}>
+      <Text style={[styles.chipText, { color: color ? INK : WHITE }]} maxFontSizeMultiplier={1.4}>{label}</Text>
     </View>
   );
 }
 
-function PrimaryButton({ label, icon, onPress, disabled, accessibilityLabel }: { label: string; icon?: string; onPress: () => void; disabled?: boolean; accessibilityLabel?: string }) {
+function PrimaryButton({ label, icon, onPress, disabled, loading, playing, accessibilityLabel }: {
+  label: string;
+  icon?: string | undefined;
+  onPress: () => void;
+  disabled?: boolean;
+  loading?: boolean;
+  playing?: boolean;
+  accessibilityLabel?: string;
+}) {
+  const inactive = Boolean(disabled || loading);
   return (
-    <PressableScale onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: Boolean(disabled) }} style={[styles.primary, disabled ? styles.primaryDisabled : null]}>
-      {icon ? <Text style={styles.primaryIcon}>{icon}</Text> : null}
+    <PressableScale onPress={onPress} disabled={inactive} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: inactive, busy: Boolean(loading) }} style={[styles.primary, playing ? styles.primaryPlaying : null, inactive ? styles.primaryDisabled : null]}>
+      {loading ? <ActivityIndicator color={INK} /> : icon ? <Text style={styles.primaryIcon}>{icon}</Text> : null}
       <Text style={styles.primaryText} maxFontSizeMultiplier={1.4}>{label}</Text>
     </PressableScale>
   );
@@ -319,38 +470,42 @@ function QuietButton({ label, onPress }: { label: string; onPress: () => void })
 }
 
 const styles = StyleSheet.create({
-  press: { borderRadius: 28, zIndex: 2 },
-  card: { borderRadius: 28, padding: 22, gap: 16, overflow: "hidden" },
+  press: { flexGrow: 1, borderRadius: 28, zIndex: 2 },
+  card: { flexGrow: 1, borderRadius: 28, paddingHorizontal: 20, paddingVertical: 18, gap: 12, overflow: "hidden" },
   art: { position: "absolute", top: 0, right: 0, width: 220, height: 200 },
   ring: { position: "absolute", borderWidth: 1.5 },
   disc: { position: "absolute" },
   hline: { position: "absolute", height: 1.5, borderRadius: 1 },
   flex: { flex: 1 },
-  topRow: { minHeight: 58, maxWidth: "60%", gap: 2 },
+  topRow: { maxWidth: "60%", gap: 2 },
   eyebrow: { color: MINT, fontSize: 14, lineHeight: 18, fontWeight: "800" },
   side: { color: SOFT, fontSize: 13, lineHeight: 16, fontWeight: "700" },
   chips: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  typeRow: { marginTop: 4 },
   chip: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   chipText: { fontSize: 13, lineHeight: 17, fontWeight: "800" },
   arrow: { color: SOFT, fontSize: 16, fontWeight: "800" },
   copy: { gap: 6 },
   copyRow: { flexDirection: "row", alignItems: "center", gap: 14 },
-  title: { color: WHITE, fontSize: 28, lineHeight: 33, fontWeight: "800", letterSpacing: -0.4 },
+  title: { color: WHITE, fontSize: 28, lineHeight: TITLE_LINE_HEIGHT, fontWeight: "800", letterSpacing: -0.4, includeFontPadding: false },
   body: { color: SOFT, fontSize: 16, lineHeight: 22 },
   points: { gap: 7 },
   point: { flexDirection: "row", alignItems: "center", gap: 10 },
   pointDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: MINT },
   pointText: { color: WHITE, fontSize: 15, lineHeight: 20, fontWeight: "600" },
-  primary: { minHeight: 56, borderRadius: 18, backgroundColor: WHITE, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 20 },
+  primary: { minHeight: 50, borderRadius: 16, backgroundColor: WHITE, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 20 },
+  primaryPlaying: { backgroundColor: MINT },
   primaryDisabled: { opacity: 0.7 },
   primaryText: { color: INK, fontSize: 17, lineHeight: 22, fontWeight: "800" },
   primaryIcon: { color: INK, fontSize: 14, lineHeight: 22 },
-  quiet: { alignSelf: "center", paddingVertical: 4, marginTop: -6 },
+  quiet: { alignSelf: "center", paddingVertical: 4 },
   quietText: { color: WHITE, fontSize: 15, lineHeight: 20, fontWeight: "700", textDecorationLine: "underline" },
-  footnote: { color: SOFT, fontSize: 13, lineHeight: 18, marginTop: -4 },
+  footer: { gap: 8 },
+  footnote: { color: SOFT, fontSize: 13, lineHeight: HINT_LINE_HEIGHT },
   track: { height: 6, borderRadius: 3, backgroundColor: FAINT, overflow: "hidden" },
+  hiddenTrack: { opacity: 0 },
   fill: { height: 6, borderRadius: 3, backgroundColor: MINT },
-  steps: { gap: 10 },
+  steps: { gap: 6 },
   step: { flexDirection: "row", alignItems: "center", gap: 12 },
   stepMark: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", borderWidth: 1.5 },
   stepDone: { backgroundColor: MINT, borderColor: MINT },
@@ -361,10 +516,8 @@ const styles = StyleSheet.create({
   stepText: { color: SOFT, fontSize: 16, lineHeight: 21 },
   stepTextActive: { color: WHITE, fontWeight: "700" },
   stepTextTodo: { color: "rgba(255,255,255,0.5)" },
-  note: { borderRadius: 14, backgroundColor: "rgba(255,255,255,0.1)", padding: 12 },
   placeholder: { minHeight: 280, justifyContent: "center", gap: 14 },
   bar: { height: 12, borderRadius: 6 },
   barTall: { height: 28, borderRadius: 8 },
   barButton: { height: 56, borderRadius: 18, marginTop: 8 },
-  noteText: { color: WHITE, fontSize: 14, lineHeight: 20 },
 });

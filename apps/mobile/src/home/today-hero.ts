@@ -1,102 +1,146 @@
-import type { DailyPick, Lesson, LessonStatus } from "@resolingo/shared";
+import type { DailyPick, LanguageId, Lesson, LessonStatus, LessonType } from "@resolingo/shared";
+import type { LessonPlaybackState } from "@/playback/PlaybackProvider";
 import { DAILY_LESSON_CAP } from "./daily-quota";
-import { pickCardState } from "./lesson-of-the-day";
+import { isPreparingLesson } from "./lesson-of-the-day";
 
-const ACTIVE = new Set<LessonStatus>(["queued", "generating_content", "synthesizing_audio"]);
+export type DailyLessonType = Exclude<LessonType, "phrase">;
 
-/**
- * The one thing Today asks the learner to do right now. Today shows a single
- * card, and this decides which: a lesson being prepared comes first, then a
- * lesson that is ready to play, then today's planned lesson, and finally a
- * done-for-today card.
- */
+export type PendingTodayLesson = {
+  lessonId: string;
+  type: DailyLessonType;
+  date: string;
+  fromPick: boolean;
+};
+
 export type TodayHero =
   | { kind: "loading" }
-  /** Today's planned lesson. Nothing is written until the learner taps Start. */
-  | { kind: "pick"; pick: DailyPick; retry: boolean }
-  /** No pick could load, so offer a fresh lesson of the usual type. */
-  | { kind: "fresh" }
-  /** A lesson is being written and voiced right now. */
-  | { kind: "preparing"; lessonId: string; title: string; status: LessonStatus | null; progress: number; welcome: boolean }
-  /** A lesson the learner started here didn't finish being made. */
-  | { kind: "failed"; lessonId: string }
-  /** A lesson is ready and not finished yet. */
+  | { kind: "pick"; pick: DailyPick; retry: boolean; blocked: boolean }
+  | { kind: "next"; type: DailyLessonType; blocked: boolean }
+  | { kind: "preparing"; type: LessonType; title: string; status: LessonStatus | null; progress: number; fromPick: boolean; welcome: boolean }
+  | { kind: "failed"; lesson: Lesson }
   | { kind: "ready"; lesson: Lesson; fromPick: boolean }
-  /** Today's lesson is finished. `canMakeMore` is false once the daily cap is used. */
-  | { kind: "done"; lesson: Lesson; canMakeMore: boolean }
-  /** All of today's new lessons are used and nothing is waiting to be played. */
-  | { kind: "capped"; lastLesson?: Lesson | undefined };
+  | { kind: "done"; lesson: Lesson; fromPick: boolean }
+  | { kind: "capped"; lastLesson: Lesson };
 
-export function todayHero(input: {
-  pick: DailyPick | null;
-  /** A lesson just started on Today, shown as preparing before its document arrives. */
-  pending?: { lessonId: string; type: "conversation" | "grammar" } | null | undefined;
-  pickLoading: boolean;
-  lessons: readonly Lesson[];
-  today: string;
-  capReached: boolean;
-  /** Lesson ids the learner has opened at least once, or null while that list loads. */
-  openedLessonIds: ReadonlySet<string> | null;
-}): TodayHero {
-  const { pick, lessons, today, capReached } = input;
-  const pickState = pick ? pickCardState({ pick, lessons, capReached }) : undefined;
+export type TodayCard = { id: string; hero: TodayHero };
 
-  const active = lessons.find((lesson) => ACTIVE.has(lesson.status));
-  const pending = input.pending;
-  const fromPick = Boolean(pending && pick?.lessonId === pending.lessonId);
-  if (pending && !fromPick) {
-    const lesson = lessons.find((item) => item.id === pending.lessonId);
-    if (!lesson && !active) {
-      return { kind: "preparing", lessonId: pending.lessonId, title: freshTitle[pending.type], status: null, progress: 5, welcome: false };
-    }
-    if (lesson?.status === "failed") return { kind: "failed", lessonId: lesson.id };
+export const dailyCardId = (date: string) => `daily:${date}`;
+
+export function pendingCardId(pending: PendingTodayLesson): string {
+  return pending.fromPick ? dailyCardId(pending.date) : pending.lessonId;
+}
+
+export function todayPlaybackLabel(lessonId: string, activeId: string | null, state: LessonPlaybackState) {
+  if (lessonId !== activeId) return "Play lesson";
+  switch (state) {
+    case "loading": return "Loading lesson…";
+    case "playing": return "Playing";
+    case "paused": return "Resume lesson";
+    case "finished": return "Play lesson";
   }
-  if (pick && pickState?.kind === "preparing" && pick.lessonId && (!active || active.id === pick.lessonId)) {
-    const lesson = lessons.find((item) => item.id === pick.lessonId);
-    return {
-      kind: "preparing",
-      lessonId: pick.lessonId,
-      title: lesson?.title || pick.title,
-      status: lesson?.status ?? null,
-      progress: pickState.progress,
-      welcome: pick.kind === "welcome",
-    };
-  }
-  if (active) {
-    return {
-      kind: "preparing",
-      lessonId: active.id,
-      title: active.title,
-      status: active.status,
-      progress: Number.isFinite(active.progress) ? active.progress : 0,
-      welcome: active.plan?.kind === "welcome",
-    };
-  }
+}
 
-  // Today's pick, once ready, stays the main card until it is finished.
-  if (pickState?.kind === "ready") return { kind: "ready", lesson: pickState.lesson, fromPick: true };
+export function deckNeighborIndex(index: number, count: number, direction: -1 | 1): number {
+  return count > 1 ? (index + direction + count) % count : -1;
+}
 
-  // A lesson made today that the learner hasn't opened yet, newest first.
-  const unopened = input.openedLessonIds
-    ? lessons
-      .filter((lesson) => lesson.status === "ready" && lesson.quotaDate === today && !lesson.completed && !input.openedLessonIds?.has(lesson.id))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-    : undefined;
-  if (unopened) return { kind: "ready", lesson: unopened, fromPick: false };
-
-  if (pick && pickState?.kind === "planned") return { kind: "pick", pick, retry: pickState.retry };
-  if (pickState?.kind === "done") return capReached ? { kind: "capped", lastLesson: pickState.lesson } : { kind: "done", lesson: pickState.lesson, canMakeMore: true };
-  if (capReached) return { kind: "capped", lastLesson: latestReady(lessons) };
-  if (!pick && input.pickLoading) return { kind: "loading" };
-  return { kind: "fresh" };
+export function deckSwipeDirection(translation: number, velocity: number, width: number): -1 | 0 | 1 {
+  "worklet";
+  const distance = Math.abs(translation);
+  const fling = distance >= 20 && Math.abs(velocity) >= 650 && translation * velocity > 0;
+  if (distance < Math.min(width * 0.25, 88) && !fling) return 0;
+  return translation < 0 ? 1 : translation > 0 ? -1 : 0;
 }
 
 const freshTitle = { conversation: "A fresh conversation", grammar: "A fresh grammar lesson" } as const;
 
-function latestReady(lessons: readonly Lesson[]): Lesson | undefined {
-  return lessons
-    .filter((lesson) => lesson.status === "ready")
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+function preparing(lesson: Lesson | undefined, type: LessonType, fallback: string, fromPick: boolean, welcome = false): TodayHero {
+  return {
+    kind: "preparing", type, fromPick, welcome,
+    title: lesson?.title && lesson.title !== "Preparing your lesson" ? lesson.title : fallback,
+    status: lesson?.status ?? null,
+    progress: lesson?.progress ?? 5,
+  };
+}
+
+function lessonCard(lesson: Lesson, fromPick: boolean): TodayHero {
+  if (lesson.status === "failed") return { kind: "failed", lesson };
+  if (isPreparingLesson(lesson.status)) {
+    const title = lesson.type === "phrase" ? "Phrase practice" : freshTitle[lesson.type];
+    return preparing(lesson, lesson.type, title, fromPick, lesson.plan?.kind === "welcome");
+  }
+  return lesson.completed
+    ? { kind: "done", lesson, fromPick }
+    : { kind: "ready", lesson, fromPick };
+}
+
+/** Keep the daily pick first and leave a new-lesson card at the end of the stack. */
+export function todayDeck(input: {
+  pick: DailyPick | null;
+  pending?: PendingTodayLesson | null;
+  pickLoading: boolean;
+  lessons: readonly Lesson[];
+  today: string;
+  targetLanguage?: LanguageId | undefined;
+  capReached: boolean;
+  dismissedFailures?: ReadonlySet<string>;
+}): TodayCard[] {
+  const { pick, lessons, today, targetLanguage, capReached } = input;
+  const pending = input.pending?.date === today ? input.pending : undefined;
+  const unconfirmed = pending && !lessons.some((lesson) => lesson.id === pending.lessonId) ? pending : undefined;
+  const newestFirst = [...lessons].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const todayLessons = newestFirst.filter((lesson) => lesson.quotaDate === today);
+  const linkedId = (pending?.fromPick ? pending.lessonId : undefined) ?? pick?.lessonId;
+  const pickedLesson = (linkedId ? lessons.find((lesson) => lesson.id === linkedId) : undefined)
+    ?? (!linkedId ? todayLessons.find((lesson) => lesson.plan?.date === today) : undefined);
+  const cards: TodayCard[] = [];
+
+  if (pick || pickedLesson || pending?.fromPick) {
+    const id = dailyCardId(today);
+    if (pickedLesson && (pickedLesson.status !== "failed" || !pick)) {
+      const hero = pick && isPreparingLesson(pickedLesson.status)
+        ? preparing(pickedLesson, pick.type, pick.title, true, pick.kind === "welcome")
+        : lessonCard(pickedLesson, true);
+      cards.push({ id, hero });
+    } else if (!pickedLesson && (pending?.fromPick || linkedId)) {
+      const type = pending?.type ?? pick?.type ?? "conversation";
+      cards.push({ id, hero: preparing(undefined, type, pick?.title ?? freshTitle[type], true, pick?.kind === "welcome") });
+    } else if (pick) {
+      cards.push({ id, hero: { kind: "pick", pick, retry: pickedLesson?.status === "failed", blocked: capReached && pick.kind !== "welcome" } });
+    }
+  } else if (input.pickLoading) {
+    cards.push({ id: dailyCardId(today), hero: { kind: "loading" } });
+  }
+
+  for (const lesson of todayLessons.reverse()) {
+    if (lesson.id === pickedLesson?.id || lesson.id === linkedId) continue;
+    if (lesson.status === "failed" && input.dismissedFailures?.has(lesson.id)) continue;
+    cards.push({ id: lesson.id, hero: lessonCard(lesson, false) });
+  }
+  if (unconfirmed && !unconfirmed.fromPick) {
+    cards.push({ id: unconfirmed.lessonId, hero: preparing(undefined, unconfirmed.type, freshTitle[unconfirmed.type], false) });
+  }
+
+  if (!cards.length && capReached) {
+    const lastLesson = newestFirst.find((lesson) => lesson.status === "ready");
+    if (lastLesson) cards.push({ id: dailyCardId(today), hero: { kind: "capped", lastLesson } });
+  }
+
+  const dailyType = pick?.type ?? (pickedLesson?.type === "phrase" ? undefined : pickedLesson?.type);
+  let latestType = dailyType;
+  let latestGeneration = "";
+  for (const lesson of newestFirst) {
+    if (lesson.type === "phrase" || lesson.status === "failed") continue;
+    if (dailyType && lesson.quotaDate !== today) continue;
+    if (targetLanguage && lesson.targetLanguage && lesson.targetLanguage !== targetLanguage) continue;
+    const generation = isPreparingLesson(lesson.status) ? lesson.updatedAt : lesson.manifest?.completedAt ?? lesson.createdAt;
+    if (generation <= latestGeneration) continue;
+    latestGeneration = generation;
+    latestType = lesson.type;
+  }
+  const previousType = unconfirmed?.type ?? latestType;
+  cards.push({ id: `next:${today}`, hero: { kind: "next", type: previousType === "conversation" ? "grammar" : "conversation", blocked: capReached } });
+  return cards;
 }
 
 /**

@@ -18,6 +18,7 @@ import { report, track } from "@/services/telemetry";
 import { useSession } from "@/session/SessionProvider";
 import { lessonAccent } from "@/theme/colors";
 import { useTheme, type Theme } from "@/theme/tokens";
+import { lessonDurationLabel } from "./lesson-progress";
 import { useLessonProgress } from "./LessonProgressProvider";
 import { MINI_PLAYER_HEIGHT, TAB_BAR_HEIGHT, usePlayback } from "./PlaybackProvider";
 
@@ -190,6 +191,7 @@ function NowPlayingSession({ lessonId }: { lessonId: string }) {
   // story above the bar are hidden and let touches through, so even if the
   // sheet's animated size is stale for a frame it can never blank the page under it.
   const revealed = interactive || dragging;
+  const duration = lesson ? lessonDurationLabel(lesson) : undefined;
   return (
     <View pointerEvents="box-none" style={styles.overlay}>
       <Animated.View pointerEvents={revealed ? "auto" : "box-none"} style={[styles.sheet, { backgroundColor: revealed ? theme.background : "transparent" }, sheetStyle]}>
@@ -203,7 +205,7 @@ function NowPlayingSession({ lessonId }: { lessonId: string }) {
                 </Pressable>
                 <View style={styles.eyebrowWrap}>
                   <View style={[styles.typeDot, { backgroundColor: lesson ? lessonAccent(theme, lesson.type) : theme.border }]} />
-                  <Body muted numberOfLines={1} style={styles.eyebrow}>{lesson ? kindLabel[lesson.type] : "Lesson"}{lesson?.manifest?.totalDurationMs ? ` · ${Math.max(1, Math.round(lesson.manifest.totalDurationMs / 60_000))} min` : ""}</Body>
+                  <Body muted numberOfLines={1} style={styles.eyebrow}>{lesson ? kindLabel[lesson.type] : "Lesson"}{duration ? ` · ${duration}` : ""}</Body>
                 </View>
                 <Pressable accessibilityRole="button" accessibilityLabel="Close player" onPress={close} hitSlop={8} style={[styles.roundButton, { backgroundColor: theme.surfaceMuted }]}>
                   <Body style={[styles.closeIcon, { color: theme.text }]}>✕</Body>

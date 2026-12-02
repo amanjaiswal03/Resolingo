@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   capProgress,
   hasResumablePosition,
+  lessonDurationLabel,
   mergeProgress,
   parseProgress,
   progressFromDocument,
@@ -38,6 +39,19 @@ describe("lesson progress", () => {
   it("rounds the time left up to whole minutes", () => {
     expect(remainingLabel(at(90_000))).toBe("5 min left");
     expect(remainingLabel(at(330_000))).toBe("1 min left");
+  });
+
+  it("shows a lesson's total runtime without saved playback", () => {
+    const manifest = { totalDurationMs: 370_000, segmentCount: 1, completedAt: "2026-11-24T08:00:00.000Z" };
+    expect(lessonDurationLabel({ manifest, segments: [] })).toBe("6 min");
+    expect(lessonDurationLabel({ manifest, segments: [] }, 320_000)).toBe("6 min");
+  });
+
+  it("falls back to available audio timing for lessons without a runtime manifest", () => {
+    const clip = { id: "clip", kind: "narration", speaker: "teacher", delivery: "warm", language: "en-US", text: "Welcome.", durationMs: 155_000 } as const;
+    expect(lessonDurationLabel({ segments: [clip] })).toBe("3 min");
+    expect(lessonDurationLabel({ segments: [] }, 110_000)).toBe("2 min");
+    expect(lessonDurationLabel({ segments: [] })).toBeUndefined();
   });
 
   it("keeps the newer save of each lesson when merging", () => {

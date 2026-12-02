@@ -1,4 +1,4 @@
-import type { DailyPick, Lesson } from "@resolingo/shared";
+import type { DailyPick, Lesson, LessonStatus } from "@resolingo/shared";
 
 /** What the lesson-of-the-day card shows right now. */
 export type PickCardState =
@@ -9,6 +9,10 @@ export type PickCardState =
   | { kind: "done"; lesson: Lesson };
 
 const ACTIVE = new Set(["queued", "generating_content", "synthesizing_audio"]);
+
+export function isPreparingLesson(status: LessonStatus): boolean {
+  return ACTIVE.has(status);
+}
 
 /**
  * Combines today's pick with the live lesson list. A pick whose lesson is
@@ -27,7 +31,7 @@ export function pickCardState(input: {
     // Just started: the lesson document has not arrived in the list yet.
     return { kind: "preparing", progress: 5 };
   }
-  if (lesson && ACTIVE.has(lesson.status)) return { kind: "preparing", progress: Number.isFinite(lesson.progress) ? lesson.progress : 0 };
+  if (lesson && isPreparingLesson(lesson.status)) return { kind: "preparing", progress: Number.isFinite(lesson.progress) ? lesson.progress : 0 };
   if (lesson?.status === "ready") return lesson.completed ? { kind: "done", lesson } : { kind: "ready", lesson };
   const retry = lesson?.status === "failed";
   if (input.capReached && pick.kind !== "welcome") return { kind: "blocked" };
