@@ -388,7 +388,9 @@ export async function synthesizeSegment(input: {
       }),
     });
     const pauseMs = input.segment.pauseAfterMs ?? 0;
-    if (pauseMs <= 0) {
+    // Every clip in a lesson must be WAV: the app joins the clips into one file, and a
+    // Cloud TTS MP3 fallback among WAV clips cannot be joined. MP3 falls through below.
+    if (pauseMs <= 0 && rendered.extension === "wav") {
       const audioPath = `users/${input.uid}/lessons/${input.lessonId}/segments/${input.segment.id}.${rendered.extension}`;
       await copyCached(rendered.cachePath, audioPath);
       return { ...input.segment, delivery, audioPath, durationMs: rendered.durationMs };

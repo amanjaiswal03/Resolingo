@@ -154,6 +154,9 @@ export function joinAudio(parts: Uint8Array[]): JoinedAudio | null {
     }
     return { bytes: wavFile(pcm, first.sampleRate, first.channels, first.bits), durationsMs, extension: "wav" };
   }
+  // A WAV among MP3 clips cannot be joined: the file would keep the first WAV header, so the
+  // player would stop after that clip. Only join when every clip really is MP3.
+  if (wavs.some((part) => part != null) || parts.some((part) => frameAt(part, id3PrefixLength(part)) == null)) return null;
   const durationsMs = parts.map(mp3DurationMs);
   if (durationsMs.some((duration) => duration == null)) return null;
   const audio = parts.map((part) => part.slice(id3PrefixLength(part)));
