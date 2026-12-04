@@ -9,6 +9,9 @@ import {
 import {
   ConversationSkillSchema,
   GeneratedLessonSchema,
+  LessonVocabularyEntrySchema,
+  vocabularyCategoryLabels,
+  speechSpans,
   dialogueText,
   languageById,
   markupIssues,
@@ -36,6 +39,8 @@ import { lessonPrompt } from "./prompts.js";
 /** Shared by every lesson type: teaching lines never bring in target words the lesson does not teach. */
 const ON_SCRIPT = "Stay on this lesson's script. A note, gloss, cue, tip, or chunk only quotes target-language words that appear in this lesson's own lines, and a chunk is cut word for word from its line. Never add an extra example, word, or phrase from another topic.";
 
+const REVIEW_VOCABULARY = `Also return vocabulary for later flashcards: up to 12 key words or short expressions already spoken in this lesson, each with text copied exactly from the target-language audio and translation giving its meaning in the teaching language in that context. Prefer useful words over full sentences. Keep any article the learner needs, skip names and filler, and do not add words just to fill the list. Each entry must include category, one of these IDs: ${Object.entries(vocabularyCategoryLabels).map(([id, label]) => `${id} (${label})`).join(", ")}. Choose the most useful group for this word in context, independently of the lesson topic. For example, a café lesson can contain food, time, and conversation vocabulary. Use other only if none fits.`;
+
 const SYSTEM_INSTRUCTION = [
   "You are Resolingo's expert multilingual lesson designer. You teach with the Pimsleur method: graduated recall, anticipation (the learner answers before hearing the model), backward buildup of long lines, and lots of speaking.",
   "Return only a JSON object with title, topic, summary, conversationSkill, speakerNames, lines, phrases, and cues. Optional fields are usageTip, grammarLink, and recombinations.",
@@ -53,6 +58,7 @@ const SYSTEM_INSTRUCTION = [
   "speakerNames are only labels for the voices. The learner repeats every line out loud, so never put any person's name in a dialogue line, phrase, chunk, or recombination: no greeting or thanks by name, no self-introduction with a name, and no third person named. Do not write Speaker A or Speaker B.",
   "Every target-language word, including a gloss, a swap cue, a recap, and a closing, goes in its own [[lang:BCP-47]]...[[/lang]] span. Never leave a target word in a teaching-language span. Close every tag. Do not nest tags.",
   "Every text or answer field that the learner says is only the target-language words. Never put a gloss or translation in it, such as \"'Das Kind' means 'The child'\", \"Das Kind (the child)\", or quotation marks around the line, and never an inline marker such as [[gloss]] or an English word beside the target word. The meaning goes in translation. The only markup is [[lang:BCP-47]]...[[/lang]].",
+  REVIEW_VOCABULARY,
   ON_SCRIPT,
 ].join(" ");
 
@@ -93,8 +99,32 @@ const GRAMMAR_INSTRUCTION = [
   "Wrap every target-language span inside a teaching-language line as [[lang:BCP-47]]...[[/lang]], including isolated letters, stems, prefixes, endings, pronouns, and words spelled the same in both languages. Include the hyphen within an affix span. This applies to explanations, questions, answers, and drill cues. Close each tag, and never include teaching-language words inside it.",
   "targetTerms lists the exact target words and fragments used in teaching-language lines. Include stems and endings with their written hyphens.",
   "Every text or answer field that the learner says is only the target-language words. Never put a gloss or translation in it, such as \"'Das Kind' means 'The child'\", \"Das Kind (the child)\", or quotation marks around the line, and never an inline marker such as [[gloss]] or an English word beside the target word. The meaning goes in translation. The only markup is [[lang:BCP-47]]...[[/lang]].",
+  REVIEW_VOCABULARY,
   ON_SCRIPT,
 ].join(" ");
+
+function reviewVocabulary(value: unknown, lesson: GeneratedLesson, target: LanguageId) {
+  if (!value || typeof value !== "object" || !("vocabulary" in value) || !Array.isArray(value.vocabulary)) return [];
+  const normalize = (text: string) => text.normalize("NFC").toLocaleLowerCase(target).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  const lines = lesson.segments
+    .filter((segment) => segment.phase !== "warmup")
+    .flatMap((segment) => speechSpans(segment.text, segment.language))
+    .filter((span) => span.language === target)
+    .map((span) => normalize(span.text));
+  const unspaced = /^(ja|zh|th|lo|km|my)(-|$)/u.test(target);
+  const seen = new Set<string>();
+  return value.vocabulary.slice(0, 12).flatMap((item) => {
+    const entry = LessonVocabularyEntrySchema.safeParse(item);
+    if (!entry.success) return [];
+    const key = normalize(entry.data.text);
+    if (!key || seen.has(key) || !lines.some((line) => unspaced
+      ? line.includes(key)
+      : ` ${line} `.includes(` ${key} `))) return [];
+    seen.add(key);
+    const { text, translation, category } = entry.data;
+    return [{ text, translation, ...(category ? { category } : {}) }];
+  });
+}
 
 export function lessonGenerationConfig(type: LessonType = "conversation"): GenerateContentConfig {
   // Vertex returns a generic HTTP 400 for responseSchema and responseJsonSchema
@@ -245,6 +275,21 @@ export async function generateLessonContent(
       },
     } : {}),
   });
+  // Some grammar topics use a fixed script instead of the model's examples.
+  // Show the model that script's translated lines so its vocabulary comes from the audio.
+  const fixedGrammar = grammarTopic ? shapeGrammarLesson(null, {
+    topic: grammarTopic,
+    nativeLanguage: input.nativeLanguage,
+    targetLanguage: input.targetLanguage,
+    level: input.level,
+  }) : null;
+  const fixedLines = [...new Set(fixedGrammar?.segments.flatMap((segment) =>
+    segment.language === input.targetLanguage && segment.translation
+      ? [JSON.stringify({ text: segment.text, translation: segment.translation })]
+      : []) ?? [])];
+  const generationPrompt = fixedLines.length
+    ? `${prompt}\n\nFor the vocabulary field, use only words and expressions from these fixed audio lines: ${fixedLines.join(", ")}`
+    : prompt;
   const config = lessonGenerationConfig(input.type);
   let sawInvalid = false;
   let phraseRepair = "";
@@ -283,8 +328,8 @@ export async function generateLessonContent(
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const user = attempt === 0
-      ? prompt
-      : `${prompt}\n\nREPAIR: ${[phraseRepair || repair, offScriptRepair].filter(Boolean).join(" ")}`;
+      ? generationPrompt
+      : `${generationPrompt}\n\nREPAIR: ${[phraseRepair || repair, offScriptRepair].filter(Boolean).join(" ")}`;
     const response = await generator.generateContent({ model, contents: user, config });
     if (blocked(response)) continue;
     let json: unknown;
@@ -387,7 +432,8 @@ export async function generateLessonContent(
       sawInvalid = true;
       continue;
     }
-    return kept;
+    const vocabulary = reviewVocabulary(json, kept, input.targetLanguage);
+    return vocabulary.length ? { ...kept, vocabulary } : kept;
   }
   throw new Error(sawInvalid ? "MODEL_OUTPUT_INVALID" : "MODEL_OUTPUT_BLOCKED");
 }

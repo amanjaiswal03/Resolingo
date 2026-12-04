@@ -4,7 +4,15 @@ import * as SecureStore from "expo-secure-store";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export const MINI_PLAYER_HEIGHT = 76;
-export const TAB_BAR_HEIGHT = 52;
+const TAB_BAR_CONTENT_HEIGHT = 56;
+
+export function tabBarBottomPadding(safeAreaBottom: number): number {
+  return safeAreaBottom + 6;
+}
+
+export function tabBarHeight(safeAreaBottom: number): number {
+  return TAB_BAR_CONTENT_HEIGHT + tabBarBottomPadding(safeAreaBottom);
+}
 
 export type LessonPlaybackState = "loading" | "playing" | "paused" | "finished";
 
@@ -16,7 +24,7 @@ type Playback = {
   expanded: boolean;
   /** Space screens should keep clear above the docked bar. */
   contentInset: number;
-  /** Distance from the bottom of the window to the docked bar. */
+  /** Distance from the bottom of the window to the mini player's dock. */
   dockBottom: number;
   open: (id: string, options?: { expand?: boolean }) => void;
   /** Lessons the learner has already opened, so Today can retire its ready card. */
@@ -120,9 +128,9 @@ export function PlaybackProvider({ children }: PropsWithChildren) {
     };
   }, []);
   const onTabs = segments[0] === "(tabs)";
-  const showingBar = lessonId != null && !expanded;
-  const dockBottom = showingBar ? (onTabs ? TAB_BAR_HEIGHT : insets.bottom) : 0;
-  const contentInset = showingBar ? MINI_PLAYER_HEIGHT + (onTabs ? 0 : insets.bottom) : 0;
+  const dockBottom = onTabs ? tabBarHeight(insets.bottom) : insets.bottom;
+  // Reserve the dock while a lesson is open so the page doesn’t reflow as the player slides over it.
+  const contentInset = lessonId != null ? MINI_PLAYER_HEIGHT + (onTabs ? 0 : insets.bottom) : 0;
   const value = useMemo(
     () => ({ lessonId, playbackState, expanded, contentInset, dockBottom, open, openedLessonIds, openedLessonsReady, expand, collapse, close, pause, continueLesson, registerControls, reportPlaybackState, stopExample, registerExamplePause }),
     [close, collapse, contentInset, continueLesson, dockBottom, expand, expanded, lessonId, open, openedLessonIds, openedLessonsReady, pause, playbackState, registerControls, registerExamplePause, reportPlaybackState, stopExample],

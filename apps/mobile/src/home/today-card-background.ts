@@ -1,21 +1,44 @@
 import type { TodayCard } from "./today-hero";
 
-export type TodayCardBackground = {
+const patterns = [
+  "voices", "blocks", "ripples", "sunrise", "arches", "waves", "orbits", "mosaic", "lattice", "petals",
+] as const;
+
+const gradientProfiles = [
+  [0, 0.18, 0.44, 0.74, 1],
+  [0, 0.12, 0.32, 0.72, 1],
+  [0, 0.22, 0.54, 0.8, 1],
+  [0, 0.28, 0.65, 0.85, 1],
+] as const;
+
+type BannerPalette = {
   colors: readonly [string, string, string];
   accent: string;
-  art: "voices" | "blocks" | "ripples" | "sunrise";
 };
 
-const backgrounds = [
-  { colors: ["#0A182B", "#172E50", "#28476C"], accent: "#94C6FF", art: "ripples" },
-  { colors: ["#081E23", "#124036", "#18564A"], accent: "#73E3B8", art: "voices" },
-  { colors: ["#24142F", "#3C1F50", "#572D6B"], accent: "#F3ABDD", art: "blocks" },
-  { colors: ["#241821", "#483023", "#5E3B27"], accent: "#FFCB84", art: "sunrise" },
-  { colors: ["#141838", "#282966", "#373B7A"], accent: "#C5BCFF", art: "blocks" },
-  { colors: ["#091E30", "#103849", "#0E5161"], accent: "#7ADCE9", art: "sunrise" },
-  { colors: ["#2F1624", "#4B2440", "#67304A"], accent: "#FFA9AE", art: "voices" },
-  { colors: ["#1A2116", "#323C23", "#435230"], accent: "#D0DF87", art: "ripples" },
-] as const satisfies readonly TodayCardBackground[];
+export type TodayCardBackground = BannerPalette & {
+  art: (typeof patterns)[number];
+  stops: (typeof gradientProfiles)[number];
+};
+
+const palettes = [
+  { colors: ["#9BC7FF", "#B6AEFA", "#9CE2ED"], accent: "#598FE0" },
+  { colors: ["#A2E3D5", "#9BDDAD", "#D7EDA4"], accent: "#51B593" },
+  { colors: ["#E1B7F8", "#F5AECE", "#FFC8B4"], accent: "#C17BC9" },
+  { colors: ["#FFE1A8", "#FFC48B", "#F7ABB0"], accent: "#DA9155" },
+  { colors: ["#BFC0FF", "#B7A7FF", "#A2D1FC"], accent: "#8C83E5" },
+  { colors: ["#A0DEF3", "#9BCDE9", "#A5E8CC"], accent: "#52AAC5" },
+  { colors: ["#FFC6BD", "#F5AFBA", "#E0B8EC"], accent: "#DC8192" },
+  { colors: ["#D8E9AC", "#E5DD99", "#A8E3B6"], accent: "#94AC54" },
+  { colors: ["#A6D8FF", "#92B9FA", "#DBB9EF"], accent: "#6984D2" },
+  { colors: ["#FFE1B7", "#F6B1A2", "#E4B7D6"], accent: "#C7797E" },
+  { colors: ["#B9EAD3", "#87DAD0", "#AFD4FD"], accent: "#429F9B" },
+  { colors: ["#F8CEE8", "#D6B2F1", "#BED3FE"], accent: "#9974CF" },
+  { colors: ["#FFEAAA", "#F5D589", "#F4B6CA"], accent: "#C79357" },
+  { colors: ["#B9D9F9", "#96D8DE", "#B7EBC8"], accent: "#4F9DAF" },
+  { colors: ["#FFC9AE", "#F3A9CB", "#CCB1FC"], accent: "#CB7AA9" },
+  { colors: ["#D3E5AB", "#A6DAB1", "#B0DAEE"], accent: "#709F77" },
+] as const satisfies readonly BannerPalette[];
 
 export type StyledTodayCard = TodayCard & { background: TodayCardBackground };
 
@@ -27,15 +50,29 @@ function hashCardId(id: string): number {
   return hash >>> 0;
 }
 
-export function withTodayCardBackgrounds(cards: readonly TodayCard[]): StyledTodayCard[] {
-  const used = new Set<number>();
+function unusedIndex(seed: number, size: number, used: Set<number>): number {
+  if (used.size === size) {
+    // Keep the most recent choice reserved when the carousel outgrows the palette.
+    let last: number | undefined;
+    for (const index of used) last = index;
+    used.clear();
+    if (last !== undefined) used.add(last);
+  }
+  let index = seed % size;
+  while (used.has(index)) index = (index + 1) % size;
+  used.add(index);
+  return index;
+}
 
-  // Lessons are already in creation order, with the daily pick first and the next lesson last.
+export function withTodayCardBackgrounds(cards: readonly TodayCard[]): StyledTodayCard[] {
+  const usedPalettes = new Set<number>();
+  const usedPatterns = new Set<number>();
+
+  // Seed each choice from the card ID so playback and generation updates don't shuffle the design.
   return cards.map((card) => {
-    if (used.size === backgrounds.length) used.clear();
-    let index = hashCardId(card.id) % backgrounds.length;
-    while (used.has(index)) index = (index + 1) % backgrounds.length;
-    used.add(index);
-    return { ...card, background: backgrounds[index]! };
+    const palette = palettes[unusedIndex(hashCardId(card.id), palettes.length, usedPalettes)]!;
+    const art = patterns[unusedIndex(hashCardId(`pattern:${card.id}`), patterns.length, usedPatterns)]!;
+    const stops = gradientProfiles[hashCardId(`gradient:${card.id}`) % gradientProfiles.length]!;
+    return { ...card, background: { ...palette, art, stops } };
   });
 }

@@ -1,30 +1,51 @@
-import { useEffect } from "react";
-import { StyleSheet, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
+import { createContext, useContext } from "react";
+import { Pressable, StyleSheet, View, type PressableProps } from "react-native";
+import Animated, { interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { useTheme } from "@/theme/tokens";
 
 export type TabIconName = "today" | "lessons" | "skills" | "settings";
 
 const BOX = 24;
 const STROKE = 2;
+const TabPulseContext = createContext<SharedValue<number> | null>(null);
+
+export function TabPressButton({ onPress, ...props }: PressableProps) {
+  const progress = useSharedValue(1);
+  const reduceMotion = useReducedMotion();
+  return (
+    <TabPulseContext.Provider value={progress}>
+      <Pressable {...props} android_ripple={null}
+        onPress={(event) => {
+          if (!reduceMotion) {
+            progress.set(0);
+            progress.set(withTiming(1, { duration: 320 }));
+          }
+          onPress?.(event);
+        }} />
+    </TabPulseContext.Provider>
+  );
+}
 
 /**
  * Tab icons drawn from views, so they need no icon font or native module.
- * The selected tab gets a filled icon on a soft pill that springs in.
+ * The selected tab uses the accent color and a filled icon.
  */
 export function TabIcon({ name, focused, color }: { name: TabIconName; focused: boolean; color: string }) {
   const theme = useTheme();
-  const active = useSharedValue(focused ? 1 : 0);
-  const bounce = useSharedValue(1);
-  useEffect(() => {
-    active.value = withSpring(focused ? 1 : 0, { damping: 18, stiffness: 220, mass: 0.6 });
-    if (focused) bounce.value = withSequence(withTiming(0.86, { duration: 90 }), withSpring(1, { damping: 9, stiffness: 260, mass: 0.5 }));
-  }, [active, bounce, focused]);
-  const pill = useAnimatedStyle(() => ({ opacity: active.value, transform: [{ scaleX: 0.55 + active.value * 0.45 }] }));
-  const icon = useAnimatedStyle(() => ({ transform: [{ scale: bounce.value }] }));
+  const pulse = useContext(TabPulseContext);
+  const ring = useAnimatedStyle(() => {
+    const progress = pulse?.get() ?? 1;
+    return {
+      opacity: interpolate(progress, [0, 0.18, 1], [0, 0.42, 0]),
+      transform: [{ scale: interpolate(progress, [0, 1], [0.72, 1.38]) }],
+    };
+  });
+  const icon = useAnimatedStyle(() => ({
+    transform: [{ scale: interpolate(pulse?.get() ?? 1, [0, 0.32, 1], [0.96, 1.14, 1]) }],
+  }));
   return (
     <View style={styles.wrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Animated.View style={[styles.pill, { backgroundColor: theme.primaryTint }, pill]} />
+      <Animated.View pointerEvents="none" style={[styles.ring, { borderColor: theme.primary }, ring]} />
       <Animated.View style={[styles.box, icon]}>
         {name === "today" ? <Sun color={color} filled={focused} />
           : name === "lessons" ? <Stack color={color} filled={focused} />
@@ -82,7 +103,7 @@ function Sliders({ color, filled, hole }: { color: string; filled: boolean; hole
 
 const styles = StyleSheet.create({
   wrap: { width: 54, height: 28, alignItems: "center", justifyContent: "center" },
-  pill: { ...StyleSheet.absoluteFill, borderRadius: 14 },
+  ring: { position: "absolute", width: 34, height: 34, borderRadius: 17, borderWidth: 1.5 },
   box: { width: BOX, height: BOX, alignItems: "center", justifyContent: "center" },
   center: { width: BOX, height: BOX, alignItems: "center", justifyContent: "center" },
   ray: { position: "absolute", width: STROKE, height: 4, borderRadius: 1 },

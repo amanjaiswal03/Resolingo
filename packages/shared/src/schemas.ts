@@ -59,6 +59,33 @@ export const SpeakerNamesSchema = z.object({
 /** Always yields three distinct, speakable aliases, including for lessons saved before names existed. */
 export const SpeakerNamesField = z.preprocess((value) => normalizeSpeakerNames(value), SpeakerNamesSchema);
 
+export const VocabularyCategorySchema = z.enum([
+  "people", "food", "travel", "shopping", "home", "work", "health",
+  "time", "actions", "descriptions", "conversation", "other",
+]);
+export type VocabularyCategory = z.infer<typeof VocabularyCategorySchema>;
+export const vocabularyCategoryLabels: Record<VocabularyCategory, string> = {
+  people: "People and relationships",
+  food: "Food and drink",
+  travel: "Travel and directions",
+  shopping: "Shopping and money",
+  home: "Home and daily life",
+  work: "Work and study",
+  health: "Health and services",
+  time: "Time, dates, and numbers",
+  actions: "Everyday actions",
+  descriptions: "Describing things and feelings",
+  conversation: "Greetings and useful expressions",
+  other: "Other vocabulary",
+};
+
+export const LessonVocabularyEntrySchema = z.object({
+  text: z.string().trim().min(1).max(80),
+  translation: z.string().trim().min(1).max(160),
+  category: VocabularyCategorySchema.optional().catch(undefined),
+});
+const LessonVocabularySchema = z.array(LessonVocabularyEntrySchema).max(12).optional();
+
 export const GeneratedLessonSchema = z.object({
   title: z.string().min(3).max(90),
   topic: z.string().min(3).max(160),
@@ -67,6 +94,7 @@ export const GeneratedLessonSchema = z.object({
   ruleId: z.string().min(1).max(40).optional(),
   summary: z.string().min(5).max(280),
   speakerNames: SpeakerNamesField,
+  vocabulary: LessonVocabularySchema,
   segments: z.array(LessonSegmentSchema.omit({ audioPath: true, audioUrl: true, durationMs: true })).min(8).max(MAX_LESSON_SEGMENTS),
 });
 export type GeneratedLesson = z.infer<typeof GeneratedLessonSchema>;
@@ -130,6 +158,7 @@ export const LessonSchema = z.object({
   translation: z.string().min(1).max(280).optional(),
   summary: z.string().default(""),
   speakerNames: SpeakerNamesField,
+  vocabulary: LessonVocabularySchema,
   segments: z.array(LessonSegmentSchema).default([]),
   manifest: AudioManifestSchema.optional(),
   /** Storage path of the lesson's topic artwork. Lessons made before artwork existed have none. */

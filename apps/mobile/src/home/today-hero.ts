@@ -16,6 +16,7 @@ export type TodayHero =
   | { kind: "loading" }
   | { kind: "pick"; pick: DailyPick; retry: boolean; blocked: boolean }
   | { kind: "next"; type: DailyLessonType; blocked: boolean }
+  | { kind: "review"; hasCompletedLesson: boolean }
   | { kind: "preparing"; type: LessonType; title: string; status: LessonStatus | null; progress: number; fromPick: boolean; welcome: boolean }
   | { kind: "failed"; lesson: Lesson }
   | { kind: "ready"; lesson: Lesson; fromPick: boolean }
@@ -74,7 +75,7 @@ function lessonCard(lesson: Lesson, fromPick: boolean): TodayHero {
     : { kind: "ready", lesson, fromPick };
 }
 
-/** Keep the daily pick first and leave a new-lesson card at the end of the stack. */
+/** Keep the daily pick first, followed by today’s lessons and the create and review cards. */
 export function todayDeck(input: {
   pick: DailyPick | null;
   pending?: PendingTodayLesson | null;
@@ -84,6 +85,7 @@ export function todayDeck(input: {
   targetLanguage?: LanguageId | undefined;
   capReached: boolean;
   dismissedFailures?: ReadonlySet<string>;
+  review?: { hasCompletedLesson: boolean };
 }): TodayCard[] {
   const { pick, lessons, today, targetLanguage, capReached } = input;
   const pending = input.pending?.date === today ? input.pending : undefined;
@@ -140,6 +142,7 @@ export function todayDeck(input: {
   }
   const previousType = unconfirmed?.type ?? latestType;
   cards.push({ id: `next:${today}`, hero: { kind: "next", type: previousType === "conversation" ? "grammar" : "conversation", blocked: capReached } });
+  if (input.review) cards.push({ id: `review:${today}`, hero: { kind: "review", ...input.review } });
   return cards;
 }
 

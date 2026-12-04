@@ -18,7 +18,6 @@ export function Button({ label, loading = false, variant = "primary", disabled, 
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled || loading}
-      haptic={variant === "ghost" ? "none" : "light"}
       style={[styles.button, { backgroundColor: background, borderColor: theme.border, opacity: disabled ? 0.45 : 1 }]}
       {...props}
     >

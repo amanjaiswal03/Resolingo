@@ -1,4 +1,4 @@
-import { conversationSkills, grammarTopics, isEmptyDrill, lessonDisplayText, phraseSimilarity, type CefrLevel, type LanguageId, type Lesson, type Phrase } from "@resolingo/shared";
+import { conversationSkills, grammarTopics, isEmptyDrill, lessonDisplayText, phraseSimilarity, segmentWords, vocabularyCategoryLabels, type VocabularyCategory, type ConversationSkill, type CefrLevel, type LanguageId, type Lesson, type Phrase } from "@resolingo/shared";
 import { grammarGoal, grammarGoals, inferConversationGoal, phraseConversationGoal } from "./goals";
 
 export type LanguagePair = { nativeLanguage: LanguageId; targetLanguage: LanguageId };
@@ -41,6 +41,7 @@ export type Skills = {
   grammar: SkillGroup[];
   conversations: SkillGroup[];
   phrases: SkillCard[];
+  wordGroups: SkillGroup[];
   cards: SkillCard[];
 };
 
@@ -111,10 +112,58 @@ function lessonCards(lesson: Lesson, pair: LanguagePair): SkillCard[] {
   return drills.length || lesson.type !== "conversation" ? drills : collect(true);
 }
 
+const legacyVocabularyCategory: Record<ConversationSkill, VocabularyCategory> = {
+  "meet-people": "people",
+  "ask-for-help": "conversation",
+  "order-food": "food",
+  "get-around": "travel",
+  "shop-and-pay": "shopping",
+  "make-plans": "time",
+  "handle-appointments": "health",
+  everyday: "other",
+};
+
+type VocabularyCard = { card: SkillCard; category: VocabularyCategory; priority: number };
+
+function lessonWords(lesson: Lesson, pair: LanguagePair): VocabularyCard[] {
+  const context = lesson.type === "conversation"
+    ? lesson.conversationSkill ?? inferConversationGoal(lesson.topic || lesson.title, lesson.summary)
+    : undefined;
+  const spoken = lesson.segments.filter((segment) => segment.language === pair.targetLanguage && segment.phase !== "warmup");
+  const entries: { text: string; translation: string; category?: VocabularyCategory | undefined }[] = [
+    ...(lesson.vocabulary ?? []),
+    ...spoken.flatMap((segment) => {
+      if (!segment.translation || isEmptyDrill(segment.text, lesson.speakerNames)) return [];
+      const count = segmentWords(lessonDisplayText(segment.text), pair.targetLanguage).length;
+      const isTaughtWord = count === 1 && ["dialogue", "drill", "example"].includes(segment.kind);
+      const isGlossedChunk = segment.phase === "buildup" && count > 0 && count <= 3;
+      return isTaughtWord || isGlossedChunk ? [{ text: segment.text, translation: segment.translation }] : [];
+    }),
+  ];
+  const paths = new Map<string, number>();
+  for (const segment of lesson.segments) {
+    if (segment.audioPath) paths.set(segment.audioPath, (paths.get(segment.audioPath) ?? 0) + 1);
+  }
+  return entries.flatMap(({ text, translation, category }) => {
+    const card = makeCard(text, translation, pair);
+    if (!card) return [];
+    const key = normalize(card.target, pair.targetLanguage);
+    const clip = spoken.find((segment) => segment.audioPath && paths.get(segment.audioPath) === 1
+      && normalize(lessonDisplayText(segment.text), pair.targetLanguage) === key);
+    const goal = phraseConversationGoal(card.target, card.meaning) ?? context;
+    return [{
+      card: { ...card, practicedAt: lesson.updatedAt, ...(clip?.audioPath ? { audioPath: clip.audioPath } : {}) },
+      category: category ?? (goal ? legacyVocabularyCategory[goal] : "other"),
+      priority: category && category !== "other" ? 2 : goal && goal !== "everyday" ? 1 : 0,
+    }];
+  });
+}
+
 export function buildSkills(lessons: readonly Lesson[], saved: readonly Phrase[], pair: LanguagePair): Skills {
   const grammar = new Map<string, SkillGroup>();
   const conversations = new Map<string, SkillGroup>();
   const cards = new Map<string, SkillCard>();
+  const vocabulary: (VocabularyCard & { lessonId: string })[] = [];
   const memberships = new Map<SkillGroup, Set<string>>();
   const preferredGroup = new Map<string, { group: SkillGroup; priority: number }>();
   const sources = new Map<string, Set<string>>();
@@ -158,6 +207,7 @@ export function buildSkills(lessons: readonly Lesson[], saved: readonly Phrase[]
 
   for (const lesson of [...lessons].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))) {
     if (!lesson.completed || lesson.status !== "ready" || !belongsTo(lessonLanguagePair(lesson), pair)) continue;
+    for (const word of lessonWords(lesson, pair)) vocabulary.push({ lessonId: lesson.id, ...word });
     if (lesson.type === "phrase") {
       if (lesson.phraseId && !linkedLessons.has(lesson.phraseId)) linkedLessons.set(lesson.phraseId, lesson);
       continue;
@@ -215,6 +265,20 @@ export function buildSkills(lessons: readonly Lesson[], saved: readonly Phrase[]
     }, linked?.id);
   }
 
+  const wordCategories = new Map<string, VocabularyCard>();
+  for (const word of vocabulary) {
+    merge(word.card, word.lessonId);
+    const previous = wordCategories.get(word.card.id);
+    if (!previous || word.priority > previous.priority) wordCategories.set(word.card.id, word);
+  }
+  const byCategory = new Map<VocabularyCategory, SkillCard[]>();
+  for (const [id, { category }] of wordCategories) {
+    const card = cards.get(id);
+    if (!card) continue;
+    const group = byCategory.get(category);
+    if (group) group.push(card);
+    else byCategory.set(category, [card]);
+  }
   const all = [...cards.values()];
   for (const card of all) preferredGroup.get(card.id)?.group.cards.push(card);
   for (const [group, ids] of memberships) {
@@ -224,6 +288,10 @@ export function buildSkills(lessons: readonly Lesson[], saved: readonly Phrase[]
     grammar: [...grammar.values()],
     conversations: [...conversations.values()].filter((group) => group.cards.length > 0),
     phrases: all.filter((card) => card.phraseId),
+    wordGroups: Object.entries(vocabularyCategoryLabels).flatMap(([id, title]) => {
+      const group = byCategory.get(id as VocabularyCategory);
+      return group ? [{ id, title, cards: group }] : [];
+    }),
     cards: all,
   };
 }

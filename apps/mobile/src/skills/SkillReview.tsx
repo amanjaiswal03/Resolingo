@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Easing, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { randomUUID } from "expo-crypto";
-import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { languageById } from "@resolingo/shared";
 import { Button } from "@/components/Button";
@@ -26,8 +25,7 @@ type Spoken = { matched: number; total: number };
 type Reviewed = { question: ReviewQuestion; rating: ReviewRating; progress?: ReviewProgress; from: MasteryLevel; to: MasteryLevel; spoken?: Spoken };
 
 type ReviewProps = {
-  visible: boolean;
-  session: SkillSession | null;
+  session: SkillSession;
   uid: string;
   pair: LanguagePair;
   week: boolean[];
@@ -35,16 +33,7 @@ type ReviewProps = {
   onSaved: (id: string, progress: ReviewProgress) => void;
 };
 
-export function SkillReviewModal({ visible, session, onClose, ...rest }: ReviewProps) {
-  const theme = useTheme();
-  return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={theme.background} onRequestClose={onClose}>
-      {session ? <ReviewContent key={session.id} session={session} onClose={onClose} {...rest} /> : null}
-    </Modal>
-  );
-}
-
-function ReviewContent({ session, uid, pair, week, onClose, onSaved }: Omit<ReviewProps, "session" | "visible"> & { session: SkillSession }) {
+export function SkillReviewContent({ session, uid, pair, week, onClose, onSaved }: ReviewProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [completed, setCompleted] = useState<Reviewed[]>([]);
@@ -147,7 +136,6 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
       const progress = await save(entry);
       if (!mounted.current) return;
       const to = masteryLevel(progress);
-      if (to > from) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setSaved({ question, rating: entry.rating, progress, from, to, ...(spoken ? { spoken } : {}) });
     } catch {
       if (mounted.current) setError(true);
@@ -160,7 +148,6 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
     setNotice(null);
     audio.stop();
     setStage("listening");
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     void speech.start((answer: SpeechAnswer) => {
       if (!mounted.current) return;
       if (answer.kind === "heard") {

@@ -41,11 +41,12 @@ export function SkeletonLessonRow() {
   const theme = useTheme();
   return (
     <View style={[styles.row, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-      <SkeletonBlock width={56} height={56} radius={14} />
+      <SkeletonBlock width={58} height={58} radius={12} />
       <View style={styles.rowCopy}>
         <SkeletonBlock width="75%" height={16} />
-        <SkeletonBlock width="40%" height={12} />
+        <SkeletonBlock width="48%" height={11} />
       </View>
+      <SkeletonBlock width={42} height={42} radius={21} />
     </View>
   );
 }
@@ -63,26 +64,31 @@ export function SkeletonScreen({ children, label = "Loading" }: PropsWithChildre
   );
 }
 
-/** Today: greeting, title, quota, lesson of the day, two choice tiles and recent lessons. */
+/** Today: date, greeting and lesson carousel. */
 export function TodaySkeleton() {
   return (
     <SkeletonScreen label="Loading today">
       <View style={styles.header}>
+        <SkeletonBlock width="36%" height={14} />
         <SkeletonBlock width="70%" height={32} radius={10} />
       </View>
-      <SkeletonBlock height={300} radius={28} />
-      <SkeletonBlock height={56} radius={22} />
+      <SkeletonBlock height={340} radius={24} />
+      <SkeletonBlock width={44} height={7} style={styles.centered} />
     </SkeletonScreen>
   );
 }
 
-/** Lessons: title, summary, then a date heading with rows. */
+/** Lessons: title, creation and search controls, then date groups. */
 export function LessonsSkeleton() {
   return (
     <SkeletonScreen label="Loading your lessons">
-      <View style={styles.header}>
+      <View style={styles.lessonHeaderRow}>
         <SkeletonBlock width="60%" height={32} radius={10} />
-        <SkeletonBlock width="70%" height={14} />
+        <SkeletonBlock width={98} height={44} radius={14} />
+      </View>
+      <View style={styles.lessonHeaderRow}>
+        <SkeletonBlock height={48} radius={14} style={styles.tile} />
+        <SkeletonBlock width={76} height={48} radius={14} />
       </View>
       {[3, 2].map((rows, group) => (
         <View key={group} style={styles.group}>
@@ -94,7 +100,7 @@ export function LessonsSkeleton() {
   );
 }
 
-/** Skills: title, the weekly card, the view picker and a grid of skill tiles. */
+/** Skills: title, quick review, the view picker and a topic list. */
 export function SkillsSkeleton() {
   return (
     <SkeletonScreen label="Loading your skills">
@@ -102,10 +108,11 @@ export function SkillsSkeleton() {
         <SkeletonBlock width="40%" height={32} radius={10} />
         <SkeletonBlock width="30%" height={14} />
       </View>
-      <SkeletonBlock height={230} radius={24} />
-      <SkeletonBlock height={42} radius={999} />
-      <View style={styles.grid}>
-        {Array.from({ length: 4 }, (_, index) => <SkeletonBlock key={index} height={168} radius={20} style={styles.gridTile} />)}
+      <SkeletonBlock height={142} radius={24} />
+      <SkeletonBlock height={44} radius={12} />
+      <SkeletonBlock height={48} radius={14} />
+      <View style={styles.group}>
+        {Array.from({ length: 3 }, (_, index) => <SkeletonBlock key={index} height={76} radius={16} />)}
       </View>
     </SkeletonScreen>
   );
@@ -114,11 +121,11 @@ export function SkillsSkeleton() {
 const styles = StyleSheet.create({
   page: { gap: 20 },
   header: { gap: 10 },
+  centered: { alignSelf: "center" },
   tiles: { flexDirection: "row", gap: 12 },
   tile: { flex: 1 },
   group: { gap: 10 },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, padding: 10 },
-  rowCopy: { flex: 1, gap: 8 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
-  gridTile: { flexGrow: 1, flexBasis: "45%" },
+  lessonHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  row: { minHeight: 88, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
+  rowCopy: { flex: 1, gap: 6 },
 });

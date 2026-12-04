@@ -292,6 +292,7 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
         : Math.min(DAILY_LIMIT, Number(usage.readyCount ?? 0) + 1);
       transaction.update(lessonRef, {
         segments: segments.map((segment) => displayLessonSegment(segment)),
+        vocabulary: content.vocabulary ?? [],
         status: "ready",
         progress: 100,
         ...(artworkPath ? { artworkPath } : {}),
