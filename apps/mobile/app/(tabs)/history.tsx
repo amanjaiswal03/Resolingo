@@ -13,9 +13,11 @@ import { PressableScale } from "@/components/PressableScale";
 import { Body, Heading } from "@/components/Typography";
 import { NewLessonSheet } from "@/home/NewLessonSheet";
 import { useLessonCreation } from "@/home/LessonCreationProvider";
+import { todayPreparation } from "@/home/today-hero";
 import { useLessonList } from "@/lessons/delete-lesson";
 import { showHowWouldYouSayLesson } from "@/features";
-import { calendarDateInZone, groupLessonsByDate } from "@/lessons/group-by-date";
+import { groupLessonsByDate } from "@/lessons/group-by-date";
+import { LessonPreparationCard } from "@/lessons/LessonPreparationCard";
 import { lessonMatchesSearch } from "@/lessons/search-lessons";
 import { progressRatio } from "@/playback/lesson-progress";
 import { useLessonProgress } from "@/playback/LessonProgressProvider";
@@ -37,7 +39,7 @@ type ToolbarPanel = "search" | "filter";
 
 export default function HistoryScreen() {
   const { profile } = useSession();
-  const { busy, capReached, availability, start } = useLessonCreation();
+  const { today, busy, capReached, availability, pending, start } = useLessonCreation();
   const { lessons, loading, error, retry, closeOpenRow } = useLessonList();
   const { progress } = useLessonProgress();
   const { contentInset } = usePlayback();
@@ -87,10 +89,11 @@ export default function HistoryScreen() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [filter, setFilter] = useState<LessonFilter>("all");
   const filterLabel = filters.find((item) => item.id === filter)?.label ?? "All lessons";
-  const today = calendarDateInZone(profile?.timezone ?? "UTC");
+  const eligible = useMemo(() => lessons.filter((lesson) => showHowWouldYouSayLesson(lesson.type)), [lessons]);
+  const preparation = todayPreparation(eligible, today, pending);
   const ready = useMemo(
-    () => lessons.filter((lesson) => lesson.status === "ready" && showHowWouldYouSayLesson(lesson.type)),
-    [lessons],
+    () => eligible.filter((lesson) => lesson.status === "ready"),
+    [eligible],
   );
   const matching = useMemo(() => ready.filter((lesson) => lessonMatchesSearch(lesson, search)), [ready, search]);
   const visible = useMemo(() => matching.filter((lesson) => {
@@ -105,7 +108,7 @@ export default function HistoryScreen() {
   ]), [groups]);
   const resetScroll = () => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
-    scrollY.value = 0;
+    scrollY.set(0);
   };
   const changeSearch = (value: string) => {
     setSearch(value);
@@ -241,6 +244,14 @@ export default function HistoryScreen() {
           ListHeaderComponent={(
             <>
               <Animated.View pointerEvents="none" style={ready.length ? panelStyle : undefined} />
+              {preparation ? (
+                <View style={styles.preparation}>
+                  <LessonPreparationCard key={preparation.id} lesson={preparation.hero} onPress={() => {
+                    closeOpenRow();
+                    router.navigate({ pathname: "/(tabs)", params: { lessonId: preparation.id } });
+                  }} />
+                </View>
+              ) : null}
               {rows.length > 0 && (error || search.trim() || filter !== "all") ? (
                 <View style={styles.listIntro}>
                   {error ? (
@@ -260,7 +271,7 @@ export default function HistoryScreen() {
           )}
           ListEmptyComponent={error && !ready.length ? (
             <ErrorState title="Couldn’t load your lessons" message="Check your connection and try again." onRetry={retry} style={styles.above} />
-          ) : !ready.length ? (
+          ) : preparation && !ready.length ? null : !ready.length ? (
             <View style={styles.empty}>
               <View style={[styles.emptyMark, { backgroundColor: theme.primaryTint }]}><Text style={styles.emptyEmoji}>🎧</Text></View>
               <Heading style={styles.centered}>No lessons yet</Heading>
@@ -288,7 +299,7 @@ export default function HistoryScreen() {
           onStart={(type) => {
             if (!start(type)) return;
             setChooserOpen(false);
-            router.navigate("/(tabs)");
+            resetScroll();
           }} />
       </View>
     </SafeAreaView>
@@ -335,6 +346,7 @@ const styles = StyleSheet.create({
   headerDivider: { position: "absolute", bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth },
   list: { flexGrow: 1, paddingHorizontal: 20 },
   listIntro: { gap: 8, paddingBottom: 10 },
+  preparation: { paddingBottom: 14 },
   separator: { height: 10 },
   searchBox: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 14, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 7 },
   searchPreview: { flex: 1, fontSize: 14 },

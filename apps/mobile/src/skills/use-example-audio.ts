@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { Alert } from "react-native";
 import { usePlayback } from "@/playback/PlaybackProvider";
@@ -25,6 +25,7 @@ export function useExampleAudio() {
   const player = useAudioPlayer(null, { updateInterval: 100 });
   const status = useAudioPlayerStatus(player);
   const { pause, registerExamplePause, stopExample } = usePlayback();
+  const mounted = useRef(false);
   const request = useRef(0);
   const unregister = useRef<(() => void) | null>(null);
   // What is loaded right now, so a failed cached file can fall back to streaming once.
@@ -33,12 +34,18 @@ export function useExampleAudio() {
   // True from the tap until sound actually comes out, so the button shows a spinner while it fetches and buffers.
   const [waiting, setWaiting] = useState(false);
 
-  useEffect(() => () => {
-    request.current += 1;
-    unregister.current?.();
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      request.current += 1;
+      unregister.current?.();
+      unregister.current = null;
+    };
   }, []);
 
   const stop = useCallback(() => {
+    if (!mounted.current) return;
     request.current += 1;
     source.current = null;
     unregister.current?.();
@@ -113,6 +120,7 @@ export function useExampleAudio() {
   };
 
   const play = async (path: string) => {
+    if (!mounted.current) return;
     if (stateOf(path) !== "idle") {
       stop();
       return;

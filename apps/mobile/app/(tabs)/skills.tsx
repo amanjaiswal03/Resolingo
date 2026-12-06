@@ -1,35 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import { randomUUID } from "expo-crypto";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { languageById, type Lesson, type Phrase } from "@resolingo/shared";
+import { languageById } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
+import { FlashcardGlyph } from "@/components/FlashcardGlyph";
 import { SkillsSkeleton } from "@/components/Skeleton";
 import { PressableScale } from "@/components/PressableScale";
-import { PlayGlyph } from "@/components/PlayGlyph";
 import { Screen } from "@/components/Screen";
 import { Body, Heading, Title } from "@/components/Typography";
 import { HOW_WOULD_YOU_SAY_ENABLED } from "@/features";
 import { languageFlag } from "@/languages/flags";
 import { usePlayback } from "@/playback/PlaybackProvider";
-import { subscribeCompletedLessons } from "@/services/lessons";
-import { subscribePhrases } from "@/services/phrases";
 import { useSession } from "@/session/SessionProvider";
 import { levelColor, levelName } from "@/skills/levels";
 import {
-  buildSkills, languagePairKey, phraseFamilies, progressForCard, reviewDaysThisWeek, reviewIsDue, reviewQuestions, skillMastery,
+  languagePairKey, reviewIsDue, skillMastery,
   WEEKLY_GOAL_DAYS, type LanguagePair, type MasteryLevel, type ProgressByCard, type ReviewProgress, type SkillCard, type SkillGroup,
 } from "@/skills/model";
-import { subscribeSkillProgress } from "@/skills/progress";
-import { SkillReviewContent, type SkillSession } from "@/skills/SkillReview";
+import { createSkillSession, SkillReviewContent, type SkillSession } from "@/skills/SkillReview";
 import { AudioGlyph } from "@/skills/AudioGlyph";
 import { useExampleAudio } from "@/skills/use-example-audio";
+import { useSkillsLibrary } from "@/skills/use-skills-library";
 import { useTheme } from "@/theme/tokens";
 
-const HISTORY_PAGE_SIZE = 40;
 const PAGE_EXAMPLES = 8;
 const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -60,55 +56,15 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage }: LanguagePair & { 
   const { pause } = usePlayback();
   const audio = useExampleAudio();
   const stopAudio = audio.stop;
-  const pair = useMemo(() => ({ nativeLanguage, targetLanguage }), [nativeLanguage, targetLanguage]);
-  const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
-  const [lessons, setLessons] = useState<Lesson[] | null>(null);
-  const [olderLessons, setOlderLessons] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [phrases, setPhrases] = useState<Phrase[] | null>(null);
-  const [progress, setProgress] = useState<ProgressByCard | null>(null);
-  const [error, setError] = useState<{ history?: boolean; phrases?: boolean; reviews?: boolean }>({});
-  const [refresh, setRefresh] = useState(0);
+  const {
+    pair, skills, families, marked, week, now, progress, error, loadingHistory, historyUnavailable,
+    olderLessons, loadingOlder, loadEarlier, saved, retry,
+  } = useSkillsLibrary(uid, { nativeLanguage, targetLanguage });
   const [view, setView] = useState<SkillView>("words");
   const [sheet, setSheet] = useState<SkillsSheet | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
-  const [now, setNow] = useState(Date.now);
-
-  useFocusEffect(useCallback(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => { clearInterval(timer); stopAudio(); };
-  }, [stopAudio]));
-
-  useEffect(() => subscribeCompletedLessons(uid, historyLimit, (items, hasMore) => {
-    setLessons(items);
-    setOlderLessons(hasMore);
-    setLoadingOlder(false);
-    setError((previous) => previous.history ? { ...previous, history: false } : previous);
-  }, () => {
-    setError((previous) => ({ ...previous, history: true }));
-    setLoadingOlder(false);
-  }), [historyLimit, refresh, uid]);
-  useEffect(() => subscribePhrases(uid, (items) => {
-    setPhrases(items);
-    setError((previous) => previous.phrases ? { ...previous, phrases: false } : previous);
-  }, () => setError((previous) => ({ ...previous, phrases: true }))), [refresh, uid]);
-  useEffect(() => subscribeSkillProgress(uid, pair, (items) => {
-    setProgress(items);
-    setError((previous) => previous.reviews ? { ...previous, reviews: false } : previous);
-  }, () => setError((previous) => ({ ...previous, reviews: true }))), [pair, refresh, uid]);
-
-  const skills = useMemo(
-    () => buildSkills(lessons ?? [], HOW_WOULD_YOU_SAY_ENABLED ? (phrases ?? []) : [], pair),
-    [lessons, pair, phrases],
-  );
-  const families = useMemo(() => phraseFamilies(skills.cards, pair), [pair, skills.cards]);
-  const marked = useMemo(() => Object.fromEntries(skills.cards.flatMap((card) => {
-    const result = progressForCard(card, progress ?? {});
-    return result ? [[card.id, result] as const] : [];
-  })), [progress, skills.cards]);
+  useFocusEffect(useCallback(() => stopAudio, [stopAudio]));
   const overall = useMemo(() => skillMastery(skills.cards, marked), [marked, skills.cards]);
-  const week = useMemo(() => reviewDaysThisWeek(progress ?? {}, now), [now, progress]);
   const due = progress ? skills.cards.filter((card) => reviewIsDue(marked[card.id], now)).length : 0;
 
   const showSheet = (content: SkillsSheet) => {
@@ -125,24 +81,15 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage }: LanguagePair & { 
     setSheetVisible(false);
   };
   const start = (title: string, pool: SkillCard[], from?: OpenSkill) => {
-    const questions = reviewQuestions(pool, marked, pair, now, pool.some((card) => reviewIsDue(marked[card.id], now)), families);
-    if (!questions.length) return;
+    const session = createSkillSession(title, pool, marked, pair, now, families);
+    if (!session) return;
     pause();
-    showSheet({ kind: "review", session: { id: randomUUID(), title, questions, before: marked }, ...(from ? { from } : {}) });
+    showSheet({ kind: "review", session, ...(from ? { from } : {}) });
   };
 
-  const saved = (id: string, result: ReviewProgress) => {
-    setProgress((previous) => {
-      if ((previous?.[id]?.reviewedAt ?? 0) > result.reviewedAt) return previous;
-      return { ...previous, [id]: result };
-    });
-    setNow(Date.now());
-  };
-
-  const retryAll = () => { setError({}); setRefresh((value) => value + 1); };
-  if ((!lessons && !error.history) || (HOW_WOULD_YOU_SAY_ENABLED && !phrases && !error.phrases)) return <SkillsSkeleton />;
-  if (!lessons && (!HOW_WOULD_YOU_SAY_ENABLED || !phrases)) {
-    return <Screen><ErrorState title="Couldn’t load your skills" message="Check your connection and try again." onRetry={retryAll} /></Screen>;
+  if (loadingHistory) return <SkillsSkeleton />;
+  if (historyUnavailable) {
+    return <Screen><ErrorState title="Couldn’t load your skills" message="Check your connection and try again." onRetry={retry} /></Screen>;
   }
 
   const groups = view === "conversation" ? skills.conversations : view === "grammar" ? skills.grammar
@@ -164,13 +111,13 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage }: LanguagePair & { 
 
       <PracticeHero hasCards={skills.cards.length > 0} due={due}
         onStart={() => skills.cards.length
-          ? start("Quick review", skills.cards)
+          ? start("Review", skills.cards)
           : router.navigate("/(tabs)")} />
 
       {error.history || (HOW_WOULD_YOU_SAY_ENABLED && error.phrases) || error.reviews ? (
         <Card>
           <Body muted>{error.reviews ? "Progress couldn’t sync. You can still practice." : "Some learning history couldn’t load."}</Body>
-          <Button label="Try again" variant="secondary" onPress={retryAll} />
+          <Button label="Try again" variant="secondary" onPress={retry} />
         </Card>
       ) : null}
 
@@ -206,7 +153,7 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage }: LanguagePair & { 
 
       {olderLessons && view !== "phrases" ? (
         <Button label="Load earlier lessons" variant="ghost" loading={loadingOlder}
-          onPress={() => { setLoadingOlder(true); setHistoryLimit((count) => count + HISTORY_PAGE_SIZE); }} />
+          onPress={loadEarlier} />
       ) : null}
 
       <Modal visible={sheetVisible} animationType="slide" presentationStyle="pageSheet"
@@ -244,15 +191,15 @@ function PracticeHero({ hasCards, due, onStart }: { hasCards: boolean; due: numb
         </View>
       </View>
       <View style={styles.heroCopy}>
-        <Heading accessibilityRole="header" style={styles.heroTitle}>{hasCards ? "Quick review" : "Your first skills"}</Heading>
+        <Heading accessibilityRole="header" style={styles.heroTitle}>{hasCards ? "Review" : "Your first skills"}</Heading>
         <Body style={styles.heroDescription}>{!hasCards ? "Finish a lesson to unlock practice."
           : due ? `${due} ${due === 1 ? "item" : "items"} ready to review`
-          : "A short mix from your lessons"}</Body>
+          : "Practice what you learned"}</Body>
       </View>
       <PressableScale accessibilityRole="button" onPress={onStart}
         style={[styles.heroButton, { backgroundColor: theme.mint }]}>
-        <PlayGlyph playing={false} color={theme.navy} size={16} />
-        <Body style={[styles.heroButtonLabel, { color: theme.navy }]}>{hasCards ? "Start practice" : "Go to Today"}</Body>
+        {hasCards ? <FlashcardGlyph color={theme.navy} backgroundColor={theme.mint} /> : null}
+        <Body style={[styles.heroButtonLabel, { color: theme.navy }]}>{hasCards ? "Start review" : "Go to Today"}</Body>
       </PressableScale>
     </View>
   );
@@ -320,7 +267,7 @@ function TopicRow({ group, kind, divided, onOpen }: {
 }) {
   const theme = useTheme();
   const count = (group.reviewCards ?? group.cards).length;
-  const countLabel = kind === "words" ? (count === 1 ? "entry" : "entries") : (count === 1 ? "example" : "examples");
+  const countLabel = kind === "words" ? (count === 1 ? "word" : "words") : (count === 1 ? "example" : "examples");
   const sample = kind === "grammar" ? group.patterns?.[0]?.title
     : group.cards.slice(0, 3).map((card) => card.target).join(" · ");
   const symbol = kind === "words" ? wordSymbols[group.id] ?? "🔤" : kind === "grammar" ? "Aa" : kind === "conversation" ? "💬" : "★";
@@ -366,7 +313,7 @@ function VocabularyList({ groups, progress, now, audio, onOpen, onPractice }: {
         .some((value) => fold(value).includes(needle)))
       .map((card) => ({ card, topic: group.title })));
   }, [groups, query, searching]);
-  if (!cards.length) return <Card><Body muted>Words and short expressions appear here as you finish lessons.</Body></Card>;
+  if (!cards.length) return <Card><Body muted>Individual words appear here as you finish lessons.</Body></Card>;
   return (
     <View style={styles.grid}>
       <View style={[styles.searchBox, { backgroundColor: theme.surface, borderColor: searchFocused ? theme.primary : theme.border }]}>
@@ -461,7 +408,7 @@ function SkillDetailContent({ open, progress, now, families, audio, onClose, onP
         <View style={styles.detailCopy}>
           <Title accessibilityRole="header" style={styles.detailTitle}>{group.title}</Title>
           {pool.length ? (
-            <Body muted>{pool.length} {wordTopic ? (pool.length === 1 ? "entry" : "entries") : (pool.length === 1 ? "example" : "examples")}
+            <Body muted>{pool.length} {wordTopic ? (pool.length === 1 ? "word" : "words") : (pool.length === 1 ? "example" : "examples")}
               {due ? ` · ${due} ready to review` : ""}</Body>
           ) : null}
         </View>

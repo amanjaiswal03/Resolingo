@@ -1,7 +1,7 @@
-import type { DailyPick, LanguageId, Lesson, LessonStatus, LessonType } from "@resolingo/shared";
+import type { Lesson, LessonStatus, LessonType } from "@resolingo/shared";
 import type { LessonPlaybackState } from "@/playback/PlaybackProvider";
+import { isPreparingLesson } from "../lesson/lesson-flow";
 import { DAILY_LESSON_CAP } from "./daily-quota";
-import { isPreparingLesson } from "./lesson-of-the-day";
 
 export type DailyLessonType = Exclude<LessonType, "phrase">;
 
@@ -9,27 +9,19 @@ export type PendingTodayLesson = {
   lessonId: string;
   type: DailyLessonType;
   date: string;
-  fromPick: boolean;
 };
 
+export type PreparingLesson = { kind: "preparing"; type: LessonType; title: string; status: LessonStatus | null; progress: number };
+
 export type TodayHero =
-  | { kind: "loading" }
-  | { kind: "pick"; pick: DailyPick; retry: boolean; blocked: boolean }
-  | { kind: "next"; type: DailyLessonType; blocked: boolean }
+  | { kind: "create"; type: DailyLessonType; blocked: boolean }
   | { kind: "review"; hasCompletedLesson: boolean }
-  | { kind: "preparing"; type: LessonType; title: string; status: LessonStatus | null; progress: number; fromPick: boolean; welcome: boolean }
+  | PreparingLesson
   | { kind: "failed"; lesson: Lesson }
-  | { kind: "ready"; lesson: Lesson; fromPick: boolean }
-  | { kind: "done"; lesson: Lesson; fromPick: boolean }
-  | { kind: "capped"; lastLesson: Lesson };
+  | { kind: "ready"; lesson: Lesson }
+  | { kind: "done"; lesson: Lesson };
 
 export type TodayCard = { id: string; hero: TodayHero };
-
-export const dailyCardId = (date: string) => `daily:${date}`;
-
-export function pendingCardId(pending: PendingTodayLesson): string {
-  return pending.fromPick ? dailyCardId(pending.date) : pending.lessonId;
-}
 
 export function todayPlaybackLabel(lessonId: string, activeId: string | null, state: LessonPlaybackState) {
   if (lessonId !== activeId) return "Play lesson";
@@ -55,94 +47,66 @@ export function deckSwipeDirection(translation: number, velocity: number, width:
 
 const freshTitle = { conversation: "A fresh conversation", grammar: "A fresh grammar lesson" } as const;
 
-function preparing(lesson: Lesson | undefined, type: LessonType, fallback: string, fromPick: boolean, welcome = false): TodayHero {
+function preparing(type: LessonType, lesson?: Lesson): PreparingLesson {
+  const fallback = type === "phrase" ? "Phrase practice" : freshTitle[type];
   return {
-    kind: "preparing", type, fromPick, welcome,
+    kind: "preparing", type,
     title: lesson?.title && lesson.title !== "Preparing your lesson" ? lesson.title : fallback,
     status: lesson?.status ?? null,
     progress: lesson?.progress ?? 5,
   };
 }
 
-function lessonCard(lesson: Lesson, fromPick: boolean): TodayHero {
-  if (lesson.status === "failed") return { kind: "failed", lesson };
-  if (isPreparingLesson(lesson.status)) {
-    const title = lesson.type === "phrase" ? "Phrase practice" : freshTitle[lesson.type];
-    return preparing(lesson, lesson.type, title, fromPick, lesson.plan?.kind === "welcome");
+export function todayPreparation(
+  lessons: readonly Lesson[],
+  today: string,
+  request: PendingTodayLesson | null,
+): { id: string; hero: PreparingLesson } | undefined {
+  const pending = request?.date === today ? request : null;
+  const lesson = pending
+    ? lessons.find((item) => item.id === pending.lessonId)
+    : lessons.find((item) => item.quotaDate === today && isPreparingLesson(item.status));
+  if (lesson) {
+    return isPreparingLesson(lesson.status) ? { id: lesson.id, hero: preparing(lesson.type, lesson) } : undefined;
   }
-  return lesson.completed
-    ? { kind: "done", lesson, fromPick }
-    : { kind: "ready", lesson, fromPick };
+  if (pending) return { id: pending.lessonId, hero: preparing(pending.type) };
+  return undefined;
 }
 
-/** Keep the daily pick first, followed by today’s lessons and the create and review cards. */
+function lessonCard(lesson: Lesson): TodayHero {
+  if (lesson.status === "failed") return { kind: "failed", lesson };
+  if (isPreparingLesson(lesson.status)) return preparing(lesson.type, lesson);
+  return { kind: lesson.completed ? "done" : "ready", lesson };
+}
+
+/** Show today’s newest lessons first, followed by both creation choices and Review. */
 export function todayDeck(input: {
-  pick: DailyPick | null;
   pending?: PendingTodayLesson | null;
-  pickLoading: boolean;
   lessons: readonly Lesson[];
   today: string;
-  targetLanguage?: LanguageId | undefined;
   capReached: boolean;
   dismissedFailures?: ReadonlySet<string>;
-  review?: { hasCompletedLesson: boolean };
+  hasCompletedLesson: boolean;
 }): TodayCard[] {
-  const { pick, lessons, today, targetLanguage, capReached } = input;
+  const { lessons, today, capReached, hasCompletedLesson } = input;
   const pending = input.pending?.date === today ? input.pending : undefined;
-  const unconfirmed = pending && !lessons.some((lesson) => lesson.id === pending.lessonId) ? pending : undefined;
-  const newestFirst = [...lessons].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const todayLessons = newestFirst.filter((lesson) => lesson.quotaDate === today);
-  const linkedId = (pending?.fromPick ? pending.lessonId : undefined) ?? pick?.lessonId;
-  const pickedLesson = (linkedId ? lessons.find((lesson) => lesson.id === linkedId) : undefined)
-    ?? (!linkedId ? todayLessons.find((lesson) => lesson.plan?.date === today) : undefined);
+  const pendingId = pending?.lessonId;
+  const todayLessons = lessons.filter((lesson) => lesson.quotaDate === today || lesson.id === pendingId)
+    .sort((a, b) => Number(b.id === pendingId) - Number(a.id === pendingId) || b.createdAt.localeCompare(a.createdAt));
   const cards: TodayCard[] = [];
 
-  if (pick || pickedLesson || pending?.fromPick) {
-    const id = dailyCardId(today);
-    if (pickedLesson && (pickedLesson.status !== "failed" || !pick)) {
-      const hero = pick && isPreparingLesson(pickedLesson.status)
-        ? preparing(pickedLesson, pick.type, pick.title, true, pick.kind === "welcome")
-        : lessonCard(pickedLesson, true);
-      cards.push({ id, hero });
-    } else if (!pickedLesson && (pending?.fromPick || linkedId)) {
-      const type = pending?.type ?? pick?.type ?? "conversation";
-      cards.push({ id, hero: preparing(undefined, type, pick?.title ?? freshTitle[type], true, pick?.kind === "welcome") });
-    } else if (pick) {
-      cards.push({ id, hero: { kind: "pick", pick, retry: pickedLesson?.status === "failed", blocked: capReached && pick.kind !== "welcome" } });
-    }
-  } else if (input.pickLoading) {
-    cards.push({ id: dailyCardId(today), hero: { kind: "loading" } });
+  if (pending && !todayLessons.some((lesson) => lesson.id === pendingId)) {
+    cards.push({ id: pending.lessonId, hero: preparing(pending.type) });
   }
-
-  for (const lesson of todayLessons.reverse()) {
-    if (lesson.id === pickedLesson?.id || lesson.id === linkedId) continue;
+  for (const lesson of todayLessons) {
     if (lesson.status === "failed" && input.dismissedFailures?.has(lesson.id)) continue;
-    cards.push({ id: lesson.id, hero: lessonCard(lesson, false) });
+    cards.push({ id: lesson.id, hero: lessonCard(lesson) });
   }
-  if (unconfirmed && !unconfirmed.fromPick) {
-    cards.push({ id: unconfirmed.lessonId, hero: preparing(undefined, unconfirmed.type, freshTitle[unconfirmed.type], false) });
-  }
-
-  if (!cards.length && capReached) {
-    const lastLesson = newestFirst.find((lesson) => lesson.status === "ready");
-    if (lastLesson) cards.push({ id: dailyCardId(today), hero: { kind: "capped", lastLesson } });
-  }
-
-  const dailyType = pick?.type ?? (pickedLesson?.type === "phrase" ? undefined : pickedLesson?.type);
-  let latestType = dailyType;
-  let latestGeneration = "";
-  for (const lesson of newestFirst) {
-    if (lesson.type === "phrase" || lesson.status === "failed") continue;
-    if (dailyType && lesson.quotaDate !== today) continue;
-    if (targetLanguage && lesson.targetLanguage && lesson.targetLanguage !== targetLanguage) continue;
-    const generation = isPreparingLesson(lesson.status) ? lesson.updatedAt : lesson.manifest?.completedAt ?? lesson.createdAt;
-    if (generation <= latestGeneration) continue;
-    latestGeneration = generation;
-    latestType = lesson.type;
-  }
-  const previousType = unconfirmed?.type ?? latestType;
-  cards.push({ id: `next:${today}`, hero: { kind: "next", type: previousType === "conversation" ? "grammar" : "conversation", blocked: capReached } });
-  if (input.review) cards.push({ id: `review:${today}`, hero: { kind: "review", ...input.review } });
+  cards.push(
+    { id: `create:conversation:${today}`, hero: { kind: "create", type: "conversation", blocked: capReached } },
+    { id: `create:grammar:${today}`, hero: { kind: "create", type: "grammar", blocked: capReached } },
+    { id: `review:${today}`, hero: { kind: "review", hasCompletedLesson } },
+  );
   return cards;
 }
 

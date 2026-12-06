@@ -17,7 +17,12 @@ export function LessonSpeaker({ speaker, names }: { speaker: LessonSegment["spea
   );
 }
 
-export function LessonTranscript({ lesson, activeSegmentId, onJump }: { lesson: Lesson; activeSegmentId: string | null; onJump: (id: string) => void }) {
+export function LessonTranscript({ lesson, activeSegmentId, followPlayback, onJump }: {
+  lesson: Lesson;
+  activeSegmentId: string | null;
+  followPlayback: boolean;
+  onJump: (id: string) => void;
+}) {
   const theme = useTheme();
   const transcriptRef = useRef<ScrollView>(null);
   const frames = useRef<Record<string, { y: number; height: number }>>({});
@@ -64,12 +69,13 @@ export function LessonTranscript({ lesson, activeSegmentId, onJump }: { lesson: 
     scrollFrame.current = requestAnimationFrame(tick);
   }, [syncJump]);
   const revealActive = useCallback(() => {
+    if (!followPlayback) return;
     const frame = frameOf(activeSegmentId);
     const viewHeight = viewportHeight.current;
     if (!frame || viewHeight <= 0 || visible(frame)) return;
     const padding = 24;
     glideTo(frame.y - padding);
-  }, [activeSegmentId, frameOf, glideTo, visible]);
+  }, [activeSegmentId, followPlayback, frameOf, glideTo, visible]);
   const scrollToActive = () => {
     const frame = frameOf(activeSegmentId);
     if (!frame) return;
@@ -77,18 +83,27 @@ export function LessonTranscript({ lesson, activeSegmentId, onJump }: { lesson: 
     glideTo(frame.y - 24);
   };
   useEffect(() => {
+    if (!followPlayback) {
+      if (scrollFrame.current != null) cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = null;
+      programmatic.current = false;
+      return;
+    }
     if (!following.current) {
       syncJump();
       return;
     }
     revealActive();
-  }, [activeSegmentId, revealActive, syncJump]);
+  }, [activeSegmentId, followPlayback, revealActive, syncJump]);
   useEffect(() => () => {
     if (scrollFrame.current != null) cancelAnimationFrame(scrollFrame.current);
   }, []);
   return (
     <View style={styles.transcript}>
-      <Body muted style={styles.hint}>Tap any line to play from there.</Body>
+      <View style={styles.readerHeader}>
+        <Body numberOfLines={2} style={styles.readerTitle}>{lesson.title}</Body>
+        <Body muted style={styles.hint}>Tap any line to play from there.</Body>
+      </View>
       <ScrollView
         ref={transcriptRef}
         contentContainerStyle={styles.transcriptContent}
@@ -163,7 +178,9 @@ export function LessonTranscript({ lesson, activeSegmentId, onJump }: { lesson: 
 
 const styles = StyleSheet.create({
   transcript: { flex: 1, minHeight: 0 },
-  hint: { marginHorizontal: 24, marginBottom: 8, fontSize: 13, lineHeight: 18 },
+  readerHeader: { marginHorizontal: 24, marginBottom: 8, gap: 2 },
+  readerTitle: { fontSize: 15, lineHeight: 20, fontWeight: "700" },
+  hint: { fontSize: 13, lineHeight: 18 },
   transcriptContent: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 70 },
   speakerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   speakerDot: { width: 7, height: 7, borderRadius: 4 },

@@ -7,7 +7,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { PressableScale } from "@/components/PressableScale";
 import { useTheme } from "@/theme/tokens";
-import { TodayHero, TodayHeroPlaceholder, type PlayableSection } from "./TodayHero";
+import { TodayHero, type PlayableSection } from "./TodayHero";
 import { withTodayCardBackgrounds, type StyledTodayCard } from "./today-card-background";
 import { deckSwipeDirection, type TodayCard } from "./today-hero";
 
@@ -189,9 +189,7 @@ function DeckCard({ card, active, count, position, slot, cardIndex, heroProps, p
       importantForAccessibility={active ? "auto" : "no-hide-descendants"}
       style={[styles.deckCard, cardIndex > 0 && styles.overlap, motion]}
     >
-      {card.hero.kind === "loading" ? <TodayHeroPlaceholder background={card.background} /> : (
-        <TodayHero hero={card.hero} background={card.background} hintIndex={cardIndex} playableAlignment={playableAlignment} {...heroProps} />
-      )}
+      <TodayHero hero={card.hero} background={card.background} hintIndex={cardIndex} playableAlignment={playableAlignment} {...heroProps} />
     </Animated.View>
   );
 }
@@ -208,10 +206,9 @@ function DeckPagination({ cards, index, onSelect }: {
     <View accessibilityLabel="Today’s lesson carousel" style={styles.indicators}>
       {indices.map((i) => {
         const card = cards[i]!;
-        const label = card.hero.kind === "next" ? `Create a ${card.hero.type} lesson`
-          : card.hero.kind === "review" ? "Review in Skills"
-          : "lesson" in card.hero ? card.hero.lesson.title
-          : card.hero.kind === "pick" ? card.hero.pick.title : "Today’s lesson";
+        const label = card.hero.kind === "create" ? `Create a ${card.hero.type} lesson`
+          : card.hero.kind === "review" ? "Review"
+          : card.hero.kind === "preparing" ? card.hero.title : card.hero.lesson.title;
         return <DeckIndicator key={card.id} selected={i === index} label={`${label}, ${i + 1} of ${count}`} onPress={() => onSelect(i)} />;
       })}
     </View>

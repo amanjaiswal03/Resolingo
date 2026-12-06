@@ -1,21 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DailyPick, Lesson } from "@resolingo/shared";
+import type { Lesson } from "@resolingo/shared";
 import { withTodayCardBackgrounds } from "./today-card-background";
-import { dailyCardId, deckNeighborIndex, deckSwipeDirection, newLessonsLeftLabel, preparingLine, todayDeck, todayPlaybackLabel } from "./today-hero";
+import { deckNeighborIndex, deckSwipeDirection, newLessonsLeftLabel, preparingLine, todayDeck, todayPlaybackLabel, todayPreparation } from "./today-hero";
 
 const TODAY = "2026-11-24";
-
-const pick = (extra: Partial<DailyPick> = {}): DailyPick => ({
-  kind: "daily",
-  date: TODAY,
-  type: "conversation",
-  level: "A2",
-  title: "Order a coffee to take away",
-  reason: "use-grammar",
-  why: "Puts Present tense of sein to work",
-  scenario: "Order a coffee to take away",
-  ...extra,
-});
 
 const lesson = (extra: Partial<Lesson>): Lesson => ({
   id: "l1",
@@ -34,154 +22,110 @@ const lesson = (extra: Partial<Lesson>): Lesson => ({
   ...extra,
 });
 
-const base = { pick: null, pickLoading: false, lessons: [] as Lesson[], today: TODAY, capReached: false };
-const daily = dailyCardId(TODAY);
-const next = { id: `next:${TODAY}`, hero: { kind: "next" } };
+const base = { lessons: [] as Lesson[], today: TODAY, capReached: false, hasCompletedLesson: false };
+const conversation = { id: `create:conversation:${TODAY}`, hero: { kind: "create", type: "conversation", blocked: false } };
+const grammar = { id: `create:grammar:${TODAY}`, hero: { kind: "create", type: "grammar", blocked: false } };
+const review = { id: `review:${TODAY}`, hero: { kind: "review", hasCompletedLesson: false } };
 
 describe("today's card stack", () => {
-  it("offers today's planned lesson first", () => {
-    expect(todayDeck({ ...base, pick: pick() })).toMatchObject([
-      { id: daily, hero: { kind: "pick", retry: false } },
-      { ...next, hero: { kind: "next", type: "grammar" } },
+  it("offers both lesson types, followed by Review", () => {
+    expect(todayDeck(base)).toEqual([conversation, grammar, review]);
+  });
+
+  it.each(["conversation", "grammar"] as const)("keeps a new %s lesson on its card from preparation to completion", (type) => {
+    const pending = { lessonId: "new", type, date: TODAY };
+    expect(todayDeck({ ...base, pending })).toMatchObject([
+      { id: "new", hero: { kind: "preparing", type, status: null, progress: 5 } },
+      conversation, grammar, review,
+    ]);
+    const queued = lesson({ id: "new", type, status: "synthesizing_audio", progress: 80 });
+    expect(todayDeck({ ...base, pending, lessons: [queued] })).toMatchObject([
+      { id: "new", hero: { kind: "preparing", progress: 80 } }, conversation, grammar, review,
+    ]);
+    const ready = lesson({ id: "new", type });
+    expect(todayDeck({ ...base, lessons: [ready] })).toMatchObject([
+      { id: "new", hero: { kind: "ready", lesson: ready } }, conversation, grammar, review,
+    ]);
+    expect(todayDeck({ ...base, lessons: [{ ...ready, completed: true }], hasCompletedLesson: true })).toMatchObject([
+      { id: "new", hero: { kind: "done" } }, conversation, grammar,
+      { ...review, hero: { ...review.hero, hasCompletedLesson: true } },
     ]);
   });
 
-  it.each([
-    ["grammar", "conversation"],
-    ["conversation", "grammar"],
-  ] as const)("suggests %s's opposite when today's pick is the only lesson", (dailyType, expectedType) => {
-    const yesterday = lesson({ quotaDate: "2026-11-23", createdAt: "2026-11-23T09:00:00.000Z", type: expectedType });
-    expect(todayDeck({ ...base, pick: pick({ type: dailyType }), lessons: [yesterday] })).toMatchObject([
-      { id: daily, hero: { kind: "pick" } },
-      { ...next, hero: { kind: "next", type: expectedType } },
-    ]);
-  });
-
-  it("keeps the pick in one slot from generation through completion", () => {
-    const planned = { ...base, pick: pick({ lessonId: "l1" }) };
-    expect(todayDeck(planned)).toMatchObject([
-      { id: daily, hero: { kind: "preparing", title: "Order a coffee to take away", status: null, progress: 5 } },
-      next,
-    ]);
-    expect(todayDeck({ ...planned, lessons: [lesson({ status: "synthesizing_audio", progress: 70 })] }))
-      .toMatchObject([{ id: daily, hero: { kind: "preparing", status: "synthesizing_audio", progress: 70, title: "Kaffee to go" } }, next]);
-    expect(todayDeck({ ...planned, lessons: [lesson({})] }))
-      .toMatchObject([{ id: daily, hero: { kind: "ready", fromPick: true } }, next]);
-    expect(todayDeck({ ...planned, lessons: [lesson({ completed: true })], capReached: true }))
-      .toMatchObject([{ id: daily, hero: { kind: "done", fromPick: true } }, next]);
-  });
-
-  it("recognizes the daily lesson even when its document arrives before the pick", () => {
-    expect(todayDeck({ ...base, pickLoading: true, lessons: [lesson({ plan: { kind: "daily", date: TODAY } })] }))
-      .toMatchObject([{ id: daily, hero: { kind: "ready", fromPick: true } }, next]);
-  });
-
-  it("keeps custom lessons on their cards as they prepare, become ready, and finish", () => {
-    const pending = { lessonId: "new", type: "grammar" as const, date: TODAY, fromPick: false };
-    const plan = { ...base, pick: pick() };
-    const dailyCard = { id: daily, hero: { kind: "pick" } };
-    const nextConversation = { ...next, hero: { kind: "next", type: "conversation" } };
-    expect(todayDeck({ ...plan, pending })).toMatchObject([
-      dailyCard,
-      { id: "new", hero: { kind: "preparing", title: "A fresh grammar lesson", status: null } },
-      nextConversation,
-    ]);
-    expect(todayDeck({ ...plan, pending, lessons: [lesson({ id: "new", type: "grammar", status: "synthesizing_audio", progress: 80 })] }))
-      .toMatchObject([dailyCard, { id: "new", hero: { kind: "preparing", progress: 80 } }, nextConversation]);
-    expect(todayDeck({ ...plan, lessons: [lesson({ id: "new", type: "grammar" })] }))
-      .toMatchObject([dailyCard, { id: "new", hero: { kind: "ready", fromPick: false } }, nextConversation]);
-    expect(todayDeck({ ...plan, lessons: [lesson({ id: "new", type: "grammar", completed: true })] }))
-      .toMatchObject([dailyCard, { id: "new", hero: { kind: "done", fromPick: false } }, nextConversation]);
-  });
-
-  it("adds each generated lesson immediately before the final card", () => {
+  it("shows today’s lessons newest first and excludes earlier days", () => {
     const lessons = [
-      lesson({ id: "earlier" }),
+      lesson({ id: "earlier", plan: { kind: "daily", date: TODAY } }),
       lesson({ id: "yesterday", quotaDate: "2026-11-23" }),
       lesson({ id: "latest", createdAt: `${TODAY}T09:00:00.000Z` }),
     ];
-    expect(todayDeck({ ...base, pick: pick(), lessons }).map((card) => card.id)).toEqual([daily, "earlier", "latest", next.id]);
-    expect(todayDeck({ ...base, pickLoading: true, lessons }).map((card) => card.id)).toEqual([daily, "earlier", "latest", next.id]);
-    const pending = { lessonId: "pending", type: "grammar" as const, date: TODAY, fromPick: false };
-    expect(todayDeck({ ...base, pick: pick(), lessons, pending }).map((card) => card.id))
-      .toEqual([daily, "earlier", "latest", "pending", next.id]);
+    expect(todayDeck({ ...base, lessons }).map((card) => card.id))
+      .toEqual(["latest", "earlier", conversation.id, grammar.id, review.id]);
+    expect(todayDeck({ ...base, pending: { lessonId: "old-request", type: "grammar", date: "2026-11-23" } }))
+      .toEqual([conversation, grammar, review]);
   });
 
-  it("keeps the existing lessons playable at the daily limit", () => {
-    const capped = { ...base, capReached: true, lessons: [lesson({ completed: true })] };
-    expect(todayDeck({ ...capped, pick: pick() })).toMatchObject([
-      { id: daily, hero: { kind: "pick", blocked: true } },
+  it("keeps the new request first while its server timestamp becomes available", () => {
+    const pending = { lessonId: "new", type: "grammar" as const, date: TODAY };
+    const earlier = lesson({});
+    const preparing = lesson({ id: "new", type: "grammar", status: "queued", createdAt: "1970-01-01T00:00:00.000Z" });
+    expect(todayDeck({ ...base, pending, lessons: [earlier] }).slice(0, 2).map((card) => card.id)).toEqual(["new", earlier.id]);
+    expect(todayDeck({ ...base, pending, lessons: [earlier, preparing] }).slice(0, 2).map((card) => card.id)).toEqual(["new", earlier.id]);
+  });
+
+  it("locks both creation choices at the limit while keeping generated lessons playable", () => {
+    expect(todayDeck({ ...base, capReached: true, lessons: [lesson({ completed: true })] })).toMatchObject([
       { id: "l1", hero: { kind: "done" } },
-      { ...next, hero: { kind: "next", blocked: true } },
-    ]);
-    expect(todayDeck({ ...capped, pick: pick({ kind: "welcome" }) })[0]?.hero)
-      .toMatchObject({ kind: "pick", blocked: false });
-  });
-
-  it("keeps the failed pick in its slot and lets the learner dismiss a failed custom lesson", () => {
-    const failed = { ...base, pick: pick({ lessonId: "l1" }), lessons: [lesson({ status: "failed" }), lesson({ id: "new", status: "failed" })] };
-    const dailyCard = { id: daily, hero: { kind: "pick", retry: true } };
-    expect(todayDeck(failed)).toMatchObject([dailyCard, { id: "new", hero: { kind: "failed" } }, next]);
-    expect(todayDeck({ ...failed, dismissedFailures: new Set(["new"]) })).toMatchObject([dailyCard, next]);
-  });
-
-  it("always offers a next lesson while the pick loads or when no pick was available", () => {
-    const nextConversation = { ...next, hero: { kind: "next", type: "conversation", blocked: false } };
-    expect(todayDeck({ ...base, pickLoading: true })).toEqual([{ id: daily, hero: { kind: "loading" } }, nextConversation]);
-    expect(todayDeck(base)).toEqual([nextConversation]);
-  });
-
-  it("alternates from the latest lesson in the target language, ignoring failed and phrase lessons", () => {
-    const lessons = [
-      lesson({ id: "failed", type: "grammar", status: "failed", createdAt: `${TODAY}T11:00:00.000Z` }),
-      lesson({ id: "phrase", type: "phrase", createdAt: `${TODAY}T10:00:00.000Z` }),
-      lesson({ id: "french", type: "grammar", targetLanguage: "fr-FR", createdAt: `${TODAY}T09:00:00.000Z` }),
-      lesson({ id: "german", targetLanguage: "de-DE", quotaDate: "2026-11-23", createdAt: "2026-11-23T09:00:00.000Z" }),
-    ];
-    const nextLesson = todayDeck({ ...base, lessons, targetLanguage: "de-DE" }).slice(-1);
-    expect(nextLesson).toEqual([{ ...next, hero: { kind: "next", type: "grammar", blocked: false } }]);
-    expect(todayDeck({ ...base, lessons, targetLanguage: "fr-FR" }).slice(-1))
-      .toEqual([{ ...next, hero: { kind: "next", type: "conversation", blocked: false } }]);
-  });
-
-  it("keeps the replay shortcut when the daily limit was reached and there are no cards for today", () => {
-    const previous = lesson({ quotaDate: "2026-11-23" });
-    expect(todayDeck({ ...base, capReached: true, lessons: [previous] })).toMatchObject([
-      { id: daily, hero: { kind: "capped", lastLesson: previous } },
-      { ...next, hero: { kind: "next", blocked: true } },
+      { ...conversation, hero: { ...conversation.hero, blocked: true } },
+      { ...grammar, hero: { ...grammar.hero, blocked: true } },
+      review,
     ]);
   });
 
-  it("uses the last generation time when a retried lesson finishes on an older card", () => {
-    const retried = lesson({
-      id: "retried",
-      type: "grammar",
-      manifest: { completedAt: `${TODAY}T10:00:00.000Z`, segmentCount: 1, totalDurationMs: 300_000 },
-    });
-    const conversation = lesson({ createdAt: `${TODAY}T09:00:00.000Z` });
-    expect(todayDeck({ ...base, lessons: [conversation, retried] }).slice(-1))
-      .toEqual([{ ...next, hero: { kind: "next", type: "conversation", blocked: false } }]);
+  it("lets a failed card be dismissed without removing either creation choice", () => {
+    const failed = { ...base, lessons: [lesson({ status: "failed" })] };
+    expect(todayDeck(failed)).toMatchObject([{ id: "l1", hero: { kind: "failed" } }, conversation, grammar, review]);
+    expect(todayDeck({ ...failed, dismissedFailures: new Set(["l1"]) })).toEqual([conversation, grammar, review]);
+  });
+});
+
+describe("Lessons preparation card", () => {
+  it("uses the same card ID and live progress as Today", () => {
+    const pending = { lessonId: "new", type: "grammar" as const, date: TODAY };
+    const queued = todayPreparation([], TODAY, pending);
+    expect(queued).toMatchObject({ id: "new", hero: { kind: "preparing", progress: 5 } });
+    expect(todayDeck({ ...base, pending })).toContainEqual(queued);
+
+    const lessons = [lesson({ id: "new", type: "grammar", status: "synthesizing_audio", progress: 76 })];
+    const preparing = todayPreparation(lessons, TODAY, pending);
+    expect(preparing).toMatchObject({ id: "new", hero: { status: "synthesizing_audio", progress: 76 } });
+    expect(todayDeck({ ...base, lessons, pending })).toContainEqual(preparing);
+    expect(todayPreparation(lessons, TODAY, null)).toEqual(preparing);
+  });
+
+  it("hands off to the regular lesson row when it is ready", () => {
+    const pending = { lessonId: "l1", type: "conversation" as const, date: TODAY };
+    expect(todayPreparation([lesson({})], TODAY, pending)).toBeUndefined();
+    expect(todayPreparation([lesson({ quotaDate: "2026-11-23", status: "queued" })], TODAY, null)).toBeUndefined();
   });
 });
 
 describe("Today card backgrounds", () => {
-  it("uses distinct backgrounds for cards with the same lesson type and status, including colliding IDs", () => {
-    const cards = todayDeck({ ...base, pick: pick(), lessons: [lesson({ id: "a" }), lesson({ id: "i" })] });
+  it("uses distinct backgrounds for the choices and generated lessons", () => {
+    const cards = todayDeck({ ...base, lessons: [lesson({ id: "a" }), lesson({ id: "i" })] });
     const styled = withTodayCardBackgrounds(cards);
-    expect(new Set(styled.map((card) => card.background.colors)).size).toBe(4);
+    expect(new Set(styled.map((card) => card.background.colors)).size).toBe(cards.length);
   });
 
-  it("keeps backgrounds when a lesson changes status or a new lesson is added", () => {
+  it("keeps backgrounds when a lesson changes status or a new lesson joins the front", () => {
     const previous = lesson({ id: "a", status: "synthesizing_audio" });
-    const planned = { ...base, pick: pick() };
-    const existing = withTodayCardBackgrounds(todayDeck({ ...planned, lessons: [previous] }));
+    const existing = withTodayCardBackgrounds(todayDeck({ ...base, lessons: [previous] }));
     const lessons = [
       { ...previous, status: "ready" as const },
       lesson({ id: "i", createdAt: `${TODAY}T09:00:00.000Z` }),
     ];
-    const updated = withTodayCardBackgrounds(todayDeck({ ...planned, lessons }));
-    expect(updated.filter((card) => card.id === daily || card.id === "a").map((card) => card.background))
-      .toEqual(existing.filter((card) => card.id !== next.id).map((card) => card.background));
+    const updated = withTodayCardBackgrounds(todayDeck({ ...base, lessons }));
+    expect(updated.filter((card) => card.id !== "i").map((card) => card.background))
+      .toEqual(existing.map((card) => card.background));
   });
 });
 

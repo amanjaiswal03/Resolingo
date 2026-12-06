@@ -42,6 +42,9 @@ export function useSpeechAnswer(options: { trackMisses?: boolean } = {}) {
   const status = useAudioRecorderState(recorder, 120);
   const [phase, setPhase] = useState<Phase>("idle");
   const phaseRef = useRef<Phase>("idle");
+  const mounted = useRef(false);
+  const lifetime = useRef(0);
+  const starting = useRef(false);
   const finishing = useRef(false);
   const cancelled = useRef(false);
   const sawRecording = useRef(false);
@@ -61,24 +64,29 @@ export function useSpeechAnswer(options: { trackMisses?: boolean } = {}) {
   };
 
   const finish = useCallback(async (reason: "user" | "cancel" | VadStop) => {
-    if (finishing.current || phaseRef.current !== "listening") return;
+    if (!mounted.current || finishing.current || phaseRef.current !== "listening") return;
+    const activeLifetime = lifetime.current;
+    const isCurrent = () => mounted.current && lifetime.current === activeLifetime;
     finishing.current = true;
     stopPoll();
     const cancel = reason === "cancel" || cancelled.current;
     const { heardSpeech, sawLevel } = activity.current;
-    const durationMs = Math.min(MAX_PHRASE_AUDIO_SECONDS * 1000, Math.round(recorder.getStatus().durationMillis || 0));
-    const missed = !cancel && (reason === "no-speech" || (sawLevel && !heardSpeech) || durationMs < 300);
+    let durationMs = 0;
+    let uri: string | null | undefined;
     const deliver = receive.current;
     const noteMiss = (why: string) => {
       if (options.trackMisses) void track("speech_check_missed", { why, attempt: attempts.current, durationMs, peakDb: Math.round(peakDb.current) }).catch(() => undefined);
     };
     receive.current = null;
-    setBoth(cancel || missed ? "idle" : "checking");
-    let uri = recorder.uri ?? recorder.getStatus().url;
     try {
+      const current = recorder.getStatus();
+      durationMs = Math.min(MAX_PHRASE_AUDIO_SECONDS * 1000, Math.round(current.durationMillis || 0));
+      const missed = reason === "no-speech" || (sawLevel && !heardSpeech) || durationMs < 300;
+      setBoth(cancel || missed ? "idle" : "checking");
+      uri = recorder.uri ?? current.url;
       await recorder.stop().catch(() => undefined);
+      if (!isCurrent() || cancel || cancelled.current) return discard(uri);
       uri = recorder.uri ?? recorder.getStatus().url ?? uri;
-      if (cancel) return discard(uri);
       if (!uri || missed) {
         discard(uri);
         noteMiss(!uri ? "no-file" : reason === "no-speech" ? "quiet" : durationMs < 300 ? "short" : "no-voice");
@@ -87,45 +95,65 @@ export function useSpeechAnswer(options: { trackMisses?: boolean } = {}) {
       }
       const audioBase64 = await new File(uri).base64();
       discard(uri);
+      if (!isCurrent() || cancelled.current) return;
       const result = await api.checkSpokenPhrase({ audioBase64, mimeType: "audio/m4a", durationMs });
-      deliver?.({ kind: "heard", heard: result.heard });
+      if (isCurrent() && !cancelled.current) deliver?.({ kind: "heard", heard: result.heard });
     } catch (error) {
       discard(uri);
-      const message = messageOf(error);
-      const silent = /catch|silent/i.test(message);
-      if (silent) noteMiss("server-silent");
-      if (!cancel) deliver?.(silent ? { kind: "no-speech" } : { kind: "failed", message });
+      if (isCurrent() && !cancel && !cancelled.current) {
+        const message = messageOf(error);
+        const silent = /catch|silent/i.test(message);
+        if (silent) noteMiss("server-silent");
+        deliver?.(silent ? { kind: "no-speech" } : { kind: "failed", message });
+      }
     } finally {
-      finishing.current = false;
-      cancelled.current = false;
-      sawRecording.current = false;
-      activity.current = initialVoiceActivity();
-      setBoth("idle");
+      if (isCurrent()) {
+        finishing.current = false;
+        cancelled.current = false;
+        sawRecording.current = false;
+        activity.current = initialVoiceActivity();
+        setBoth("idle");
+      }
     }
   }, [recorder, options.trackMisses]);
 
   // Recording mode stays on between answers. Switching the session to playback-only and back after every
   // answer left later recordings silent on some phones. It goes back to playback when the review closes.
-  useEffect(() => () => {
-    stopPoll();
-    receive.current = null;
-    if (phaseRef.current === "listening") void recorder.stop().catch(() => undefined);
-    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      lifetime.current += 1;
+      starting.current = false;
+      finishing.current = false;
+      phaseRef.current = "idle";
+      stopPoll();
+      receive.current = null;
+      // expo-audio releases the recorder and stops any active recording on unmount.
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    };
   }, [recorder]);
 
   const start = async (onAnswer: (answer: SpeechAnswer) => void) => {
-    if (phaseRef.current !== "idle") return;
+    if (!mounted.current || starting.current || finishing.current || phaseRef.current !== "idle") return;
+    const activeLifetime = lifetime.current;
+    const isCurrent = () => mounted.current && lifetime.current === activeLifetime;
+    starting.current = true;
+    cancelled.current = false;
     try {
       const permission = await requestRecordingPermissionsAsync();
+      if (!isCurrent() || cancelled.current) return;
       if (!permission.granted) {
         onAnswer({ kind: "permission" });
         return;
       }
       await waitForSessionSettle();
+      if (!isCurrent() || cancelled.current) return;
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (!isCurrent() || cancelled.current) return;
       await recorder.prepareToRecordAsync();
+      if (!isCurrent() || cancelled.current) return;
       receive.current = onAnswer;
-      cancelled.current = false;
       sawRecording.current = false;
       activity.current = initialVoiceActivity();
       peakDb.current = -160;
@@ -134,7 +162,7 @@ export function useSpeechAnswer(options: { trackMisses?: boolean } = {}) {
       recorder.record({ forDuration: MAX_PHRASE_AUDIO_SECONDS });
       stopPoll();
       poll.current = setInterval(() => {
-        if (phaseRef.current !== "listening" || finishing.current) return;
+        if (!isCurrent() || phaseRef.current !== "listening" || finishing.current) return;
         const current = recorder.getStatus();
         if (current.isRecording) sawRecording.current = true;
         if (typeof current.metering === "number" && current.metering > peakDb.current) peakDb.current = current.metering;
@@ -148,11 +176,13 @@ export function useSpeechAnswer(options: { trackMisses?: boolean } = {}) {
         else if (sawRecording.current && !current.isRecording) void finish(activity.current.heardSpeech ? "cap" : "no-speech");
       }, 200);
     } catch (error) {
+      if (!isCurrent() || cancelled.current) return;
       stopPoll();
       receive.current = null;
       setBoth("idle");
-      await recorder.stop().catch(() => undefined);
       onAnswer({ kind: "failed", message: messageOf(error) });
+    } finally {
+      if (isCurrent()) starting.current = false;
     }
   };
 

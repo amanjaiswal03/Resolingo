@@ -12,7 +12,7 @@ import { gradePhrase, wordMatches, type WordMatch } from "@/lesson/phrase-match"
 import { useTheme } from "@/theme/tokens";
 import { levelColor, levelInk, levelName } from "./levels";
 import {
-  masteryLevel, progressForCard, WEEKLY_GOAL_DAYS, type LanguagePair, type MasteryLevel, type ProgressByCard, type ReviewProgress, type ReviewQuestion, type ReviewRating,
+  masteryLevel, progressForCard, reviewIsDue, reviewQuestions, WEEKLY_GOAL_DAYS, type LanguagePair, type MasteryLevel, type ProgressByCard, type ReviewProgress, type ReviewQuestion, type ReviewRating, type SkillCard,
 } from "./model";
 import { recordSkillReview } from "./progress";
 import { AudioGlyph } from "./AudioGlyph";
@@ -21,6 +21,15 @@ import { useExampleAudio } from "./use-example-audio";
 import { useSpeechAnswer, type SpeechAnswer } from "./use-speech-answer";
 
 export type SkillSession = { id: string; title: string; questions: ReviewQuestion[]; before: ProgressByCard };
+export function createSkillSession(
+  title: string, cards: readonly SkillCard[], progress: ProgressByCard, pair: LanguagePair, now: number,
+  families: ReadonlyMap<string, string>,
+): SkillSession | null {
+  const dueOnly = cards.some((card) => reviewIsDue(progress[card.id], now));
+  const questions = reviewQuestions(cards, progress, pair, now, dueOnly, families);
+  return questions.length ? { id: randomUUID(), title, questions, before: progress } : null;
+}
+
 type Spoken = { matched: number; total: number };
 type Reviewed = { question: ReviewQuestion; rating: ReviewRating; progress?: ReviewProgress; from: MasteryLevel; to: MasteryLevel; spoken?: Spoken };
 

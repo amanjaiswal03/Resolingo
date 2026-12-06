@@ -77,6 +77,50 @@ describe("Skills content", () => {
     const map = buildSkills([{ ...café, title: "A morning errand", topic: "A chat with Emil", conversationSkill: "get-around" }], [], german);
     expect(map.conversations[0]?.title).toBe("Get around and ask for directions");
   });
+
+  it("uses only individually translated words from older vocabulary and buildup", () => {
+    const lesson: Lesson = {
+      ...café,
+      vocabulary: [
+        { text: "Einen Kaffee", translation: "A coffee", category: "food" },
+        { text: "Kaffee", translation: "A coffee, please.", category: "food" },
+        { text: "Kaffee", translation: "Coffee", category: "food" },
+        { text: "Kuchen", translation: "Cake", category: "food" },
+      ],
+      segments: [
+        intro,
+        { ...answer, text: "Einen Kaffee, bitte.", translation: "A coffee, please." },
+        { ...answer, id: "piece", phase: "buildup", text: "Eine, bitte.", translation: "A coffee, please." },
+        { ...answer, id: "syllable", phase: "buildup", text: "affee", translation: "Coffee" },
+        { ...answer, id: "word", phase: "buildup", text: "Bitte.", translation: "Please." },
+      ],
+    };
+    const words = buildSkills([lesson], [], german).wordGroups.flatMap((group) => group.cards);
+    expect(words.map(({ target }) => target).sort()).toEqual(["Bitte", "Kaffee"]);
+    expect(words.find((word) => word.target === "Kaffee")).toMatchObject({ meaning: "Coffee", otherMeanings: [] });
+  });
+
+  it("uses the full dialogue model when an older drill paired its meaning with a fragment", () => {
+    const fragment = { ...answer, text: "Eine, bitte.", translation: "A coffee, please.", audioPath: "fragment.wav" };
+    const full: LessonSegment = {
+      ...answer, id: "full", kind: "dialogue", phase: "dialogue",
+      text: "Einen Kaffee, bitte.", translation: "A coffee, please.", audioPath: "full.wav",
+    };
+    const map = buildSkills([{ ...café, segments: [intro, full, fragment, { ...answer, id: "bill" }] }], [], german);
+    expect(map.cards).not.toContainEqual(expect.objectContaining({ target: fragment.text }));
+    expect(map.cards).toContainEqual(expect.objectContaining({ target: full.text, meaning: full.translation, audioPath: "full.wav" }));
+    expect(buildSkills([{ ...café, segments: [intro, fragment] }], [], german).cards).toEqual([]);
+  });
+
+  it("rejects a shortened model found in another completed lesson with the same cue", () => {
+    const full = { ...answer, text: "Ich möchte einen Tee.", translation: "I would like a tea." };
+    const fragment = { ...answer, text: "Ich möchte einen.", translation: "I would like a tea." };
+    const map = buildSkills([
+      { ...café, segments: [intro, full] },
+      { ...café, id: "old", segments: [intro, fragment] },
+    ], [], german);
+    expect(map.cards.map((card) => card.target)).toEqual([full.text]);
+  });
 });
 
 describe("Skills review", () => {

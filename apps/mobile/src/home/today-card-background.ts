@@ -67,12 +67,16 @@ function unusedIndex(seed: number, size: number, used: Set<number>): number {
 export function withTodayCardBackgrounds(cards: readonly TodayCard[]): StyledTodayCard[] {
   const usedPalettes = new Set<number>();
   const usedPatterns = new Set<number>();
+  const fixed = (card: TodayCard) => card.hero.kind === "create" || card.hero.kind === "review";
+  const ordered = [...cards.filter(fixed), ...cards.filter((card) => !fixed(card)).reverse()];
+  const backgrounds = new Map<string, TodayCardBackground>();
 
-  // Seed each choice from the card ID so playback and generation updates don't shuffle the design.
-  return cards.map((card) => {
+  // Give existing cards first choice of styles when a new lesson joins the front.
+  for (const card of ordered) {
     const palette = palettes[unusedIndex(hashCardId(card.id), palettes.length, usedPalettes)]!;
     const art = patterns[unusedIndex(hashCardId(`pattern:${card.id}`), patterns.length, usedPatterns)]!;
     const stops = gradientProfiles[hashCardId(`gradient:${card.id}`) % gradientProfiles.length]!;
-    return { ...card, background: { ...palette, art, stops } };
-  });
+    backgrounds.set(card.id, { ...palette, art, stops });
+  }
+  return cards.map((card) => ({ ...card, background: backgrounds.get(card.id)! }));
 }

@@ -8,7 +8,9 @@ export function SkipIcon({ direction, color }: { direction: "back" | "forward"; 
         <View style={[styles.arc, { borderColor: color, borderTopColor: "transparent" }]} />
         <View style={[styles.head, { borderBottomColor: color }]} />
       </View>
-      <Text style={[styles.label, { color }]}>10</Text>
+      <View style={styles.labelSlot}>
+        <Text maxFontSizeMultiplier={1.3} style={[styles.label, { color }]}>10</Text>
+      </View>
     </View>
   );
 }
@@ -37,5 +39,6 @@ const styles = StyleSheet.create({
     borderRightColor: "transparent",
     transform: [{ rotate: "-18deg" }],
   },
-  label: { position: "absolute", fontSize: 12, lineHeight: 14, fontWeight: "800" },
+  labelSlot: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
+  label: { fontSize: 12, lineHeight: 14, fontWeight: "800" },
 });

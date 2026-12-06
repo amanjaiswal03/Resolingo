@@ -58,11 +58,12 @@ export default function SettingsScreen() {
 
       <SettingsGroup title="Account">
         {user.email ? <SettingsRow icon="👤" label="Signed in as" detail={user.email} /> : null}
-        <View style={styles.accountActions}>
-          <AccountAction label="Sign out" onPress={confirmSignOut} />
-          <AccountAction label="Delete account" onPress={confirmDelete} />
-        </View>
+        <AccountAction label="Sign out" onPress={confirmSignOut} />
       </SettingsGroup>
+
+      <View style={styles.accountFooter}>
+        <AccountAction label="Delete account" onPress={confirmDelete} />
+      </View>
 
       <LearningPreferencesForm key={user.uid} preferences={learningPreferences(profile)}
         sheet={{ visible: preferencesOpen, onClose: () => setPreferencesOpen(false) }} />
@@ -82,7 +83,7 @@ function AccountAction({ label, onPress }: { label: string; onPress: () => void 
 
 const styles = StyleSheet.create({
   content: { gap: 20 },
-  accountActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, paddingHorizontal: 6, paddingVertical: 4 },
-  accountAction: { minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 10 },
+  accountFooter: { alignItems: "center", marginTop: 12 },
+  accountAction: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 10, justifyContent: "center", borderRadius: 10 },
   accountActionLabel: { fontSize: 14, lineHeight: 20 },
 });

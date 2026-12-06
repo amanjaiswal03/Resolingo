@@ -2,31 +2,24 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Alert, AppState } from "react-native";
 import { randomUUID } from "expo-crypto";
 import { showHowWouldYouSayLesson } from "@/features";
+import { isPreparingLesson } from "@/lesson/lesson-flow";
 import { useLessonList } from "@/lessons/delete-lesson";
 import { calendarDateInZone } from "@/lessons/group-by-date";
 import { api } from "@/services/api";
 import { subscribeReadyCount } from "@/services/lessons";
 import { report, track } from "@/services/telemetry";
 import { useSession } from "@/session/SessionProvider";
-import { dailyCapBlocksStart, lessonsReadyToday } from "./daily-quota";
-import { countsTowardCap, isPreparingLesson } from "./lesson-of-the-day";
+import { countsTowardCap, dailyCapBlocksStart, lessonsReadyToday } from "./daily-quota";
 import { newLessonsLeftLabel, type DailyLessonType, type PendingTodayLesson } from "./today-hero";
 
 type PendingCreation = PendingTodayLesson & { requestId: string };
-type DailyPickOptions = {
-  source: "welcome" | "lesson_of_the_day";
-  onLinked: (lessonId: string) => void;
-  onError: () => void;
-};
-
 type LessonCreation = {
   today: string;
   capReached: boolean;
   busy: boolean;
   availability: string | null;
   pending: PendingCreation | null;
-  start: (type: DailyLessonType, dailyPick?: DailyPickOptions) => boolean;
-  clearPending: (requestId: string) => void;
+  start: (type: DailyLessonType) => boolean;
 };
 
 const Context = createContext<LessonCreation | null>(null);
@@ -74,6 +67,7 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
   const capReached = dailyCapBlocksStart(used, unlimited);
   const active = lessons.some((lesson) => showHowWouldYouSayLesson(lesson.type) && isPreparingLesson(lesson.status));
   const pending = storedPending?.date === today ? storedPending : null;
+  const pendingStatus = pending ? lessons.find((lesson) => lesson.id === pending.lessonId)?.status : undefined;
   const busy = active || pending !== null;
   const quotaCopy = newLessonsLeftLabel(used, unlimited);
   const availability = !capReached && busy
@@ -89,31 +83,29 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
     pendingRef.current = null;
     setPending(null);
   }, []);
+  useEffect(() => {
+    if (pending && (pendingStatus === "ready" || pendingStatus === "failed")) clearPending(pending.requestId);
+  }, [clearPending, pending, pendingStatus]);
 
-  const start = (type: DailyLessonType, dailyPick?: DailyPickOptions) => {
-    if (!uid || !today || requesting.current || pendingRef.current?.date === today || active
-      || (capReached && dailyPick?.source !== "welcome")) return false;
+  const start = (type: DailyLessonType) => {
+    if (!uid || !today || requesting.current || pendingRef.current?.date === today || active || capReached) return false;
     const requestId = randomUUID();
-    const next = { requestId, lessonId: requestId, date: today, type, fromPick: Boolean(dailyPick) };
+    const next = { requestId, lessonId: requestId, date: today, type };
     requesting.current = true;
     savePending(next);
-    dailyPick?.onLinked(requestId);
     void (async () => {
       try {
-        const result = await api.createDailyLesson(type, requestId, dailyPick ? { lessonOfTheDay: true } : undefined);
+        const result = await api.createDailyLesson(type, requestId);
         if (!mounted.current) return;
-        if (result.lessonId !== requestId) {
-          if (pendingRef.current?.requestId === requestId) savePending({ ...next, lessonId: result.lessonId });
-          dailyPick?.onLinked(result.lessonId);
+        if (result.lessonId !== requestId && pendingRef.current?.requestId === requestId) {
+          savePending({ ...next, lessonId: result.lessonId });
         }
-        if (profile?.telemetryConsent) void track("lesson_requested", { type, ...(dailyPick ? { source: dailyPick.source } : {}) });
+        if (profile?.telemetryConsent) void track("lesson_requested", { type });
       } catch (error) {
         report(error);
         if (!mounted.current) return;
         clearPending(requestId);
-        dailyPick?.onError();
-        Alert.alert(dailyPick ? "Couldn’t start today’s lesson" : "Couldn’t start a lesson",
-          error instanceof Error ? error.message : "Please try again.");
+        Alert.alert("Couldn’t start a lesson", error instanceof Error ? error.message : "Please try again.");
       } finally {
         requesting.current = false;
       }
@@ -121,7 +113,7 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
     return true;
   };
 
-  return <Context.Provider value={{ today, capReached, busy, availability, pending, start, clearPending }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ today, capReached, busy, availability, pending, start }}>{children}</Context.Provider>;
 }
 
 export function useLessonCreation() {

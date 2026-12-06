@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { languageLabel, languageFlag } from "@/languages/flags";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -8,60 +8,74 @@ import { ErrorState } from "@/components/ErrorState";
 import { TodaySkeleton } from "@/components/Skeleton";
 import { Screen } from "@/components/Screen";
 import { Body, Heading } from "@/components/Typography";
-import { pickCardState } from "@/home/lesson-of-the-day";
 import { TodayDeck } from "@/home/TodayDeck";
 import { useLessonCreation } from "@/home/LessonCreationProvider";
-import { pendingCardId, todayDeck } from "@/home/today-hero";
-import { useLessonOfTheDay } from "@/home/use-lesson-of-the-day";
+import { todayDeck } from "@/home/today-hero";
 import { HOW_WOULD_YOU_SAY_ENABLED, showHowWouldYouSayLesson } from "@/features";
 import { greetingFor, hourInZone } from "@/home/greeting";
+import { firstRouteParam } from "@/lesson/navigation";
 import { LessonRowDismiss, useLessonList } from "@/lessons/delete-lesson";
 import { usePlayback } from "@/playback/PlaybackProvider";
 import { api } from "@/services/api";
 import { listenForPushTokenChanges, registerForPush } from "@/services/notifications";
 import { report } from "@/services/telemetry";
 import { useSession } from "@/session/SessionProvider";
+import { TodayReview } from "@/skills/TodayReview";
+import { languagePairKey } from "@/skills/model";
 import { useTheme } from "@/theme/tokens";
 
 export default function HomeScreen() {
-  const { profile, error: profileError, retry: retryProfile } = useSession();
+  const { user, profile, error: profileError, retry: retryProfile } = useSession();
   const { lessons, loading, error: lessonsError, retry: retryLessons, closeOpenRow } = useLessonList();
   const router = useRouter();
+  const linkedLessonId = firstRouteParam(useLocalSearchParams<{ lessonId?: string | string[] }>().lessonId);
   const theme = useTheme();
-  const { open, continueLesson } = usePlayback();
-  const { today, capReached, busy, pending, start, clearPending } = useLessonCreation();
+  const { open, continueLesson, pause } = usePlayback();
+  const { today, capReached, busy, pending, start } = useLessonCreation();
   useEffect(() => {
     if (!profile?.reminderEnabled) return;
     void registerForPush();
     const subscription = listenForPushTokenChanges();
     return () => subscription.remove();
   }, [profile?.reminderEnabled]);
-  const daily = useLessonOfTheDay(today, Boolean(profile?.onboardingComplete));
-  const pick = daily.pick;
-  const pickState = pick ? pickCardState({ pick, lessons, capReached }) : undefined;
   const visible = useMemo(() => lessons.filter((lesson) => showHowWouldYouSayLesson(lesson.type)), [lessons]);
   const hasCompletedLesson = visible.some((lesson) => lesson.status === "ready" && lesson.completed
     && (!lesson.targetLanguage || lesson.targetLanguage === profile?.targetLanguage)
     && (!lesson.nativeLanguage || lesson.nativeLanguage === profile?.nativeLanguage));
-  const openSkills = () => router.navigate("/(tabs)/skills");
-  const [selection, setSelection] = useState<{ date: string; cardId: string; requestId?: string | undefined } | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const openReview = () => {
+    if (!user) return;
+    pause();
+    setReviewOpen(true);
+  };
+  const [selection, setSelection] = useState<{ date: string; cardId: string } | null>(null);
+  const [previousPending, setPreviousPending] = useState<typeof pending>(null);
   const [dismissedFailures, setDismissedFailures] = useState<ReadonlySet<string>>(() => new Set());
   const cards = useMemo(() => todayDeck({
-    pick,
     pending,
-    pickLoading: daily.loading,
     lessons: visible,
     today,
-    targetLanguage: profile?.targetLanguage,
     capReached,
     dismissedFailures,
-    review: { hasCompletedLesson },
-  }), [capReached, daily.loading, dismissedFailures, hasCompletedLesson, pending, pick, profile?.targetLanguage, today, visible]);
-  const requestedCard = pending && selection?.requestId !== pending.requestId ? pendingCardId(pending) : undefined;
-  const selectedId = requestedCard ?? (selection?.date === today && cards.some((card) => card.id === selection.cardId)
-    ? selection.cardId : cards[0]!.id);
-  const requestId = pending?.requestId;
-  const selectCard = useCallback((cardId: string) => setSelection({ date: today, cardId, requestId }), [requestId, today]);
+    hasCompletedLesson,
+  }), [capReached, dismissedFailures, hasCompletedLesson, pending, today, visible]);
+  // Select new requests from either tab and keep that selection when generation finishes.
+  if (pending !== previousPending) {
+    setPreviousPending(pending);
+    if (pending && (pending.requestId !== previousPending?.requestId || selection?.cardId === previousPending.lessonId)) {
+      setSelection({ date: pending.date, cardId: pending.lessonId });
+    }
+  }
+  const hasLinkedCard = linkedLessonId !== undefined && cards.some((card) => card.id === linkedLessonId);
+  const selectedId = hasLinkedCard ? linkedLessonId
+    : selection?.date === today && cards.some((card) => card.id === selection.cardId) ? selection.cardId
+    : cards[0]!.id;
+  const selectCard = useCallback((cardId: string) => setSelection({ date: today, cardId }), [today]);
+  useFocusEffect(useCallback(() => {
+    if (!linkedLessonId || loading) return;
+    if (hasLinkedCard) selectCard(linkedLessonId);
+    router.setParams({ lessonId: undefined });
+  }, [hasLinkedCard, linkedLessonId, loading, router, selectCard]));
   const focused = useRef(true);
   useFocusEffect(useCallback(() => {
     focused.current = true;
@@ -69,27 +83,10 @@ export default function HomeScreen() {
   }, []));
   const pendingStatus = pending ? visible.find((lesson) => lesson.id === pending.lessonId)?.status : undefined;
   useEffect(() => {
-    if (!pending || pending.date !== today || (pendingStatus !== "ready" && pendingStatus !== "failed")) return;
-    if (selectedId === pendingCardId(pending)) {
-      if (pendingStatus === "ready" && focused.current) open(pending.lessonId, { expand: true });
-      // Keep the new card selected after the live lesson replaces the pending request.
-      setSelection({ date: today, cardId: selectedId, requestId: pending.requestId });
+    if (pendingStatus === "ready" && pending && selectedId === pending.lessonId && focused.current) {
+      open(pending.lessonId, { expand: true });
     }
-    clearPending(pending.requestId);
-  }, [clearPending, open, pending, pendingStatus, selectedId, today]);
-  const openPick = () => {
-    if (!pick || !pickState) return;
-    if (pickState.kind === "ready" || pickState.kind === "done") {
-      open(pickState.lesson.id, { expand: true });
-      return;
-    }
-    if (pickState.kind !== "planned") return;
-    start(pick.type, {
-      source: pick.kind === "welcome" ? "welcome" : "lesson_of_the_day",
-      onLinked: daily.markStarted,
-      onError: () => { void daily.refresh(); },
-    });
-  };
+  }, [open, pending, pendingStatus, selectedId]);
   const retryLesson = (lessonId: string) => {
     void api.retryFailedLesson(lessonId).catch((error: unknown) => {
       report(error);
@@ -119,14 +116,10 @@ export default function HomeScreen() {
         cards={cards}
         selectedId={selectedId}
         onSelect={selectCard}
-        nativeLanguage={profile.nativeLanguage}
-        targetLanguage={profile.targetLanguage}
-        starting={pending !== null}
         busy={busy}
         actions={{
-          startPick: openPick,
-          openSkills,
-          startNext: start,
+          openReview,
+          create: start,
           play: (lessonId) => {
             open(lessonId, { expand: true });
             continueLesson(lessonId);
@@ -143,6 +136,10 @@ export default function HomeScreen() {
       ) : null}
       {HOW_WOULD_YOU_SAY_ENABLED ? (
         <Button label="How would you say…?" variant="ghost" onPress={() => router.push("/say")} />
+      ) : null}
+      {user ? (
+        <TodayReview key={`${user.uid}:${languagePairKey(profile)}`}
+          uid={user.uid} pair={profile} visible={reviewOpen} onClose={() => setReviewOpen(false)} />
       ) : null}
     </Screen>
   );

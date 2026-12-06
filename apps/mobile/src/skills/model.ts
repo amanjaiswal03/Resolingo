@@ -1,4 +1,9 @@
-import { conversationSkills, grammarTopics, isEmptyDrill, lessonDisplayText, phraseSimilarity, segmentWords, vocabularyCategoryLabels, type VocabularyCategory, type ConversationSkill, type CefrLevel, type LanguageId, type Lesson, type Phrase } from "@resolingo/shared";
+import {
+  conversationSkills, grammarTopics, incompleteReviewAnswer, isEmptyDrill, lessonDisplayText, phraseSimilarity,
+  reviewAnswersByMeaning, reviewModelLines, singleVocabularyWord, targetAnswerText,
+  vocabularyCategoryLabels, vocabularyWordInLine,
+  type CefrLevel, type ConversationSkill, type LanguageId, type Lesson, type Phrase, type VocabularyCategory,
+} from "@resolingo/shared";
 import { grammarGoal, grammarGoals, inferConversationGoal, phraseConversationGoal } from "./goals";
 
 export type LanguagePair = { nativeLanguage: LanguageId; targetLanguage: LanguageId };
@@ -91,25 +96,36 @@ export function makeCard(target: string, meaning: string, pair: LanguagePair): S
   return { id: phraseKey([targetKey]), previousIds: [phraseKey([targetKey, meaningKey])], target: spoken, meaning: translated };
 }
 
-function lessonCards(lesson: Lesson, pair: LanguagePair): SkillCard[] {
+type ReviewModels = ReturnType<typeof reviewAnswersByMeaning>;
+
+function lessonCards(lesson: Lesson, pair: LanguagePair, models: ReviewModels): SkillCard[] {
   const clips = new Map<string, number>();
   for (const segment of lesson.segments) {
     if (segment.audioPath) clips.set(segment.audioPath, (clips.get(segment.audioPath) ?? 0) + 1);
   }
-  const collect = (dialogueOnly: boolean) => lesson.segments.flatMap((segment) => {
-    if (segment.language !== pair.targetLanguage || !segment.translation || segment.phase === "warmup") return [];
+  const rejectedMeanings = new Set<string>();
+  const collect = (dialogueOnly: boolean) => reviewModelLines(lesson.segments, pair.targetLanguage).flatMap((segment) => {
     if (dialogueOnly ? segment.kind !== "dialogue" : segment.kind !== "drill" && segment.kind !== "example") return [];
-    if (segment.phase === "review" || segment.phase === "buildup" || isEmptyDrill(segment.text, lesson.speakerNames)) return [];
-    const card = makeCard(segment.text, segment.translation, pair);
+    if (segment.phase === "review") return [];
+    const text = targetAnswerText(segment.text, { language: pair.targetLanguage, translation: segment.translation });
+    if (isEmptyDrill(text, lesson.speakerNames)) return [];
+    if (incompleteReviewAnswer({ text, translation: segment.translation }, pair.targetLanguage, pair.nativeLanguage, models)) {
+      if (!dialogueOnly) rejectedMeanings.add(normalize(segment.translation, pair.nativeLanguage));
+      return [];
+    }
+    const card = makeCard(text, segment.translation, pair);
     if (!card) return [];
     return [{
       ...card,
       practicedAt: lesson.updatedAt,
-      ...(segment.audioPath && clips.get(segment.audioPath) === 1 ? { audioPath: segment.audioPath } : {}),
+      ...(segment.audioPath && clips.get(segment.audioPath) === 1 && text === segment.text.trim() ? { audioPath: segment.audioPath } : {}),
     }];
   });
   const drills = collect(false);
-  return drills.length || lesson.type !== "conversation" ? drills : collect(true);
+  if (lesson.type !== "conversation") return drills;
+  if (!drills.length) return collect(true);
+  if (!rejectedMeanings.size) return drills;
+  return [...drills, ...collect(true).filter((card) => rejectedMeanings.has(normalize(card.meaning, pair.nativeLanguage)))];
 }
 
 const legacyVocabularyCategory: Record<ConversationSkill, VocabularyCategory> = {
@@ -125,27 +141,28 @@ const legacyVocabularyCategory: Record<ConversationSkill, VocabularyCategory> = 
 
 type VocabularyCard = { card: SkillCard; category: VocabularyCategory; priority: number };
 
-function lessonWords(lesson: Lesson, pair: LanguagePair): VocabularyCard[] {
+function lessonWords(lesson: Lesson, pair: LanguagePair, models: ReviewModels): VocabularyCard[] {
   const context = lesson.type === "conversation"
     ? lesson.conversationSkill ?? inferConversationGoal(lesson.topic || lesson.title, lesson.summary)
     : undefined;
   const spoken = lesson.segments.filter((segment) => segment.language === pair.targetLanguage && segment.phase !== "warmup");
-  const entries: { text: string; translation: string; category?: VocabularyCategory | undefined }[] = [
+  const lines = reviewModelLines(spoken, pair.targetLanguage);
+  const entries = [
     ...(lesson.vocabulary ?? []),
-    ...spoken.flatMap((segment) => {
-      if (!segment.translation || isEmptyDrill(segment.text, lesson.speakerNames)) return [];
-      const count = segmentWords(lessonDisplayText(segment.text), pair.targetLanguage).length;
-      const isTaughtWord = count === 1 && ["dialogue", "drill", "example"].includes(segment.kind);
-      const isGlossedChunk = segment.phase === "buildup" && count > 0 && count <= 3;
-      return isTaughtWord || isGlossedChunk ? [{ text: segment.text, translation: segment.translation }] : [];
-    }),
+    ...spoken.flatMap((segment) => segment.translation && ["dialogue", "drill", "example"].includes(segment.kind)
+      ? [{ text: segment.text, translation: segment.translation, category: undefined, verifiedWord: undefined }] : []),
   ];
   const paths = new Map<string, number>();
   for (const segment of lesson.segments) {
     if (segment.audioPath) paths.set(segment.audioPath, (paths.get(segment.audioPath) ?? 0) + 1);
   }
-  return entries.flatMap(({ text, translation, category }) => {
-    const card = makeCard(text, translation, pair);
+  return entries.flatMap(({ text, translation, category, verifiedWord }) => {
+    const word = singleVocabularyWord(text, pair.targetLanguage, verifiedWord);
+    if (!word || isEmptyDrill(word, lesson.speakerNames)
+      || incompleteReviewAnswer({ text: word, translation }, pair.targetLanguage, pair.nativeLanguage, models)) return [];
+    // Older entries and standalone buildup pieces must be real words in the lesson's model lines.
+    if (!verifiedWord && !lines.some((line) => vocabularyWordInLine(word, line.text, pair.targetLanguage))) return [];
+    const card = makeCard(word, translation, pair);
     if (!card) return [];
     const key = normalize(card.target, pair.targetLanguage);
     const clip = spoken.find((segment) => segment.audioPath && paths.get(segment.audioPath) === 1
@@ -205,14 +222,19 @@ export function buildSkills(lessons: readonly Lesson[], saved: readonly Phrase[]
     });
   };
 
-  for (const lesson of [...lessons].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))) {
-    if (!lesson.completed || lesson.status !== "ready" || !belongsTo(lessonLanguagePair(lesson), pair)) continue;
-    for (const word of lessonWords(lesson, pair)) vocabulary.push({ lessonId: lesson.id, ...word });
+  const completed = lessons.filter((lesson) => lesson.completed && lesson.status === "ready" && belongsTo(lessonLanguagePair(lesson), pair))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const models = reviewAnswersByMeaning(
+    completed.flatMap((lesson) => reviewModelLines(lesson.segments, pair.targetLanguage)),
+    pair.targetLanguage, pair.nativeLanguage,
+  );
+  for (const lesson of completed) {
+    for (const word of lessonWords(lesson, pair, models)) vocabulary.push({ lessonId: lesson.id, ...word });
     if (lesson.type === "phrase") {
       if (lesson.phraseId && !linkedLessons.has(lesson.phraseId)) linkedLessons.set(lesson.phraseId, lesson);
       continue;
     }
-    const examples = lessonCards(lesson, pair);
+    const examples = lessonCards(lesson, pair, models);
     if (lesson.type === "conversation") {
       const context = lesson.conversationSkill ?? inferConversationGoal(lesson.topic || lesson.title, lesson.summary);
       for (const card of examples) {

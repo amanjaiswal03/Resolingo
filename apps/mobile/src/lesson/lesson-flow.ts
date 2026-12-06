@@ -4,6 +4,10 @@ import type { PhraseMatch, VoiceResult } from "./phrase-match";
 export type StepState = "done" | "active" | "todo";
 export type GenerationStep = { label: string; state: StepState };
 
+export function isPreparingLesson(status: LessonStatus): boolean {
+  return status === "queued" || status === "generating_content" || status === "synthesizing_audio";
+}
+
 export function transcriptSpeakerLabel(speaker: LessonSegment["speaker"], names: SpeakerNames): string {
   return speaker === "teacher" ? "Narrator" : speakerLabel(speaker, names);
 }

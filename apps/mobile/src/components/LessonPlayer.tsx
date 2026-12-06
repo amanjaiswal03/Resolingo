@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, Alert, AppState, findNodeHandle, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Asset } from "expo-asset";
+import { LinearGradient } from "expo-linear-gradient";
 import {
 	createAudioPlayer,
 	setAudioModeAsync,
@@ -64,7 +65,7 @@ export function LessonPlayer({
 	onStart,
 	onSegmentChange,
 	jumpTo,
-	mode = "full",
+	renderPlayer,
 	onOpen,
 	transcript,
 	onToggleTranscript,
@@ -78,7 +79,8 @@ export function LessonPlayer({
 	onStart?: () => void;
 	onSegmentChange?: (segmentId: string) => void;
 	jumpTo?: { id: string; token: number } | null;
-	mode?: "full" | "mini";
+	/** Places both controls around a single audio player and shared playback state. */
+	renderPlayer: (full: ReactNode, mini: ReactNode) => ReactNode;
 	onOpen?: () => void;
 	transcript?: ReactNode;
 	onToggleTranscript: () => void;
@@ -105,6 +107,7 @@ export function LessonPlayer({
 	const fillRef = useRef<View>(null);
 	const thumbRef = useRef<View>(null);
 	const elapsedRef = useRef<Text>(null);
+	const speedButton = useRef<View>(null);
 	const paintFrame = useRef<number | null>(null);
 	const pendingRatio = useRef<number | null>(null);
 	const started = useRef(false);
@@ -192,6 +195,7 @@ export function LessonPlayer({
 	useEffect(() => reportPlaybackState(lesson.id, playbackState), [lesson.id, playbackState, reportPlaybackState]);
 	const playLabel = loadingAudio ? "Loading lesson audio" : playing ? "Pause" : finished ? "Play again" : "Play";
 	const pauseLesson = useCallback(() => {
+		if (!alive.current) return;
 		autoPlay.current = false;
 		setOpening(false);
 		cancelFeedback();
@@ -237,12 +241,24 @@ export function LessonPlayer({
 	const progress =
 		timeline.totalMs > 0 ? Math.min(1, shownElapsed / timeline.totalMs) : 0;
 
-	useEffect(
-		() => () => {
+	useEffect(() => {
+		alive.current = true;
+		const currentGeneration = ++generation.current;
+		return () => {
 			alive.current = false;
-		},
-		[],
-	);
+			seekGeneration.current += 1;
+			if (paintFrame.current != null) {
+				cancelAnimationFrame(paintFrame.current);
+				paintFrame.current = null;
+			}
+			queueMicrotask(() => {
+				// Let playback listeners clean up first. Fast Refresh may keep the same player.
+				// eslint-disable-next-line react-hooks/exhaustive-deps
+				if (generation.current !== currentGeneration) return;
+				stopOwnedPlayer(player);
+			});
+		};
+	}, [player]);
 	useEffect(() => {
 		const apply = () => {
 			void setAudioModeAsync(isArmed() ? checkingMode : playbackMode).catch(() => undefined);
@@ -328,6 +344,7 @@ export function LessonPlayer({
 		const clip = playable[index];
 		const start = timeline.startsMs[index];
 		if (!clip || index < 0 || start == null) return;
+		seekGeneration.current += 1;
 		cancelFeedback();
 		completed.current = false;
 		autoPlay.current = true;
@@ -341,14 +358,14 @@ export function LessonPlayer({
 		if (continuous) {
 			const targetMs = (timeline.startsMs[index] ?? 0) + offsetSec * 1_000;
 			const durationSec = status.duration > 0 ? status.duration : timeline.totalMs / 1_000;
-			void player.seekTo(timeline.totalMs > 0 ? (targetMs / timeline.totalMs) * durationSec : offsetSec);
+			void player.seekTo(timeline.totalMs > 0 ? (targetMs / timeline.totalMs) * durationSec : offsetSec).catch(() => undefined);
 		} else {
 			if (index !== indexRef.current) {
 				indexRef.current = index;
 				setClipIndex(index);
 				player.replace({ uri: clip.audioUrl });
 			}
-			void player.seekTo(offsetSec);
+			void player.seekTo(offsetSec).catch(() => undefined);
 		}
 		player.play();
 	}, [cancelFeedback, continuous, jumpTo, playable, player, status.duration, status.isLoaded, timeline.durationsMs, timeline.startsMs, timeline.totalMs]);
@@ -396,37 +413,42 @@ export function LessonPlayer({
 		setFinished(true);
 		onComplete();
 	}, [continuous, flushCredits, onComplete, playable, player, status.currentTime, status.didJustFinish, status.duration, timeline.totalMs]);
-	useEffect(() => {
-		const currentGeneration = ++generation.current;
-		return () => {
-			queueMicrotask(() => {
-				// Reading the ref here is intentional: it changes when the effect re-runs.
-				// eslint-disable-next-line react-hooks/exhaustive-deps
-				if (generation.current !== currentGeneration) return;
-				stopOwnedPlayer(player);
-			});
+	const chooseSpeed = () => {
+		const labels = speeds.map((speed, index) => `${speed}×${index === speedIndex ? " ✓" : ""}`);
+		const setSpeed = (index: number) => {
+			const speed = speeds[index];
+			if (speed === undefined || !alive.current) return;
+			setSpeedIndex(index);
+			player.setPlaybackRate(speed);
 		};
-	}, [player]);
-
-	const changeSpeed = () => {
-		const next = (speedIndex + 1) % speeds.length;
-		setSpeedIndex(next);
-		player.setPlaybackRate(speeds[next]!);
+		if (Platform.OS === "ios") {
+			ActionSheetIOS.showActionSheetWithOptions({
+				title: "Playback speed",
+				options: [...labels, "Cancel"],
+				cancelButtonIndex: labels.length,
+				anchor: findNodeHandle(speedButton.current) ?? undefined,
+			}, setSpeed);
+		} else {
+			Alert.alert("Playback speed", undefined, labels.map((text, index) => ({
+				text, onPress: () => setSpeed(index),
+			})), { cancelable: true });
+		}
 	};
 	const seekToLessonMs = (targetMs: number) => {
-		if (timeline.totalMs <= 0) return;
+		if (!alive.current || timeline.totalMs <= 0) return;
 		rewindChecks(cuesRewoundTo(checks?.windows ?? [], targetMs / 1_000));
 		completed.current = false;
 		setFinished(false);
 		const target = seekInTimeline(timeline, targetMs);
 		const clip = playable[target.index];
 		if (!clip) return;
-		const generation = ++seekGeneration.current;
+		const seekId = ++seekGeneration.current;
+		const isCurrentSeek = () => alive.current && seekGeneration.current === seekId;
 		if (continuous) {
 			const durationSec = status.duration > 0 ? status.duration : timeline.totalMs / 1_000;
 			if (feedbackPlaying) cancelFeedback();
 			void player.seekTo((targetMs / timeline.totalMs) * durationSec).then(() => {
-				if (feedbackPlaying && alive.current) player.play();
+				if (feedbackPlaying && isCurrentSeek()) player.play();
 			}).catch(() => undefined);
 			return;
 		}
@@ -439,14 +461,14 @@ export function LessonPlayer({
 				player.replace({ uri: clip.audioUrl });
 			}
 			for (let attempt = 0; attempt < 6; attempt += 1) {
-				if (seekGeneration.current !== generation) return;
+				if (!isCurrentSeek()) return;
 				await player.seekTo(target.offsetSec);
-				if (seekGeneration.current !== generation) return;
+				if (!isCurrentSeek()) return;
 				const landed = indexRef.current === target.index && Math.abs(player.currentTime - target.offsetSec) < 0.35;
 				if (landed || target.offsetSec < 0.05) return;
 				await new Promise((resolve) => setTimeout(resolve, 60));
 			}
-		})();
+		})().catch(() => undefined);
 	};
 	const seekBy = (deltaSec: number) =>
 		seekToLessonMs(playedElapsed + deltaSec * 1_000);
@@ -564,28 +586,26 @@ export function LessonPlayer({
 		else toggle();
 	});
 	useEffect(() => registerControls(lesson.id, { pause: pauseLesson, play: () => continueFromCard() }), [lesson.id, pauseLesson, registerControls]);
-	const showStartOver = resumedFromMs != null && !startOverDismissed && shownElapsed < resumedFromMs + 20_000;
-	if (mode === "mini") {
-		return (
-			<View style={[styles.mini, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
-				<View style={[styles.miniTrack, { backgroundColor: theme.border }]}>
-					<View style={[styles.miniFill, { backgroundColor: theme.brand, width: percentWidth(progress * 100) }]} />
-				</View>
-				<View style={styles.miniRow}>
-					<Pressable accessibilityRole="button" accessibilityLabel={`Open ${lesson.title}`} accessibilityHint="Opens the full player" onPress={onOpen} style={styles.miniOpen}>
-						<LessonArtwork lesson={lesson} size={44} radius={12} />
-						<View style={styles.miniCopy}>
-							<Text numberOfLines={1} style={[styles.miniTitle, { color: theme.text }]}>{lesson.title}</Text>
-							<Text numberOfLines={1} style={[styles.miniSubtitle, { color: turn?.phase === "listening" ? theme.primary : theme.textMuted }]}>{turn?.phase === "listening" ? "Your turn · speak now" : lineText || kindLabel[lesson.type]}</Text>
-						</View>
-					</Pressable>
-					<Pressable accessibilityRole="button" accessibilityLabel={playLabel} accessibilityState={{ busy: loadingAudio }} disabled={loadingAudio} onPress={finished ? startOver : toggle} hitSlop={6} style={[styles.miniPlay, { backgroundColor: theme.primaryTint }]}>
-						{loadingAudio ? <ActivityIndicator color={theme.primary} /> : <PlayGlyph playing={playing} color={theme.primary} size={18} />}
-					</Pressable>
-				</View>
+	const showStartOver = !finished && resumedFromMs != null && !startOverDismissed && shownElapsed < resumedFromMs + 20_000;
+	const mini = (
+		<View style={[styles.mini, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
+			<View style={[styles.miniTrack, { backgroundColor: theme.border }]}>
+				<View style={[styles.miniFill, { backgroundColor: theme.brand, width: percentWidth(progress * 100) }]} />
 			</View>
-		);
-	}
+			<View style={styles.miniRow}>
+				<Pressable accessibilityRole="button" accessibilityLabel={`Open ${lesson.title}`} accessibilityHint="Opens the full player" onPress={onOpen} style={styles.miniOpen}>
+					<LessonArtwork lesson={lesson} size={44} radius={12} />
+					<View style={styles.miniCopy}>
+						<Text numberOfLines={1} style={[styles.miniTitle, { color: theme.text }]}>{lesson.title}</Text>
+						<Text numberOfLines={1} style={[styles.miniSubtitle, { color: turn?.phase === "listening" ? theme.primary : theme.textMuted }]}>{turn?.phase === "listening" ? "Your turn · speak now" : lineText || kindLabel[lesson.type]}</Text>
+					</View>
+				</Pressable>
+				<Pressable accessibilityRole="button" accessibilityLabel={playLabel} accessibilityState={{ busy: loadingAudio }} disabled={loadingAudio} onPress={finished ? startOver : toggle} hitSlop={6} style={[styles.miniPlay, { backgroundColor: theme.primaryTint }]}>
+					{loadingAudio ? <ActivityIndicator color={theme.primary} /> : <PlayGlyph playing={playing} color={theme.primary} size={18} />}
+				</Pressable>
+			</View>
+		</View>
+	);
 	const elapsedLabel = formatClock(shownElapsed);
 	const totalLabel = formatClock(timeline.totalMs);
 	const duration = lessonDurationLabel(lesson);
@@ -593,7 +613,7 @@ export function LessonPlayer({
 	const speakingTurn = !finished && turn && checks
 		? <YourTurnCard turn={turn} language={checks.language} partial={partial} onSkip={turn.phase === "listening" ? skip : undefined} />
 		: null;
-	return (
+	const full = (
 		<View style={styles.full}>
 			<ScrollView
 				style={[styles.content, reading ? styles.hidden : null]}
@@ -602,7 +622,7 @@ export function LessonPlayer({
 				importantForAccessibility={reading ? "no-hide-descendants" : "auto"}
 			>
 				<View style={styles.identity}>
-					<LessonArtwork lesson={lesson} size={72} radius={18} />
+					<LessonArtwork lesson={lesson} size={64} radius={16} />
 					<View style={styles.identityCopy}>
 						<View style={styles.metadata}>
 							<View accessibilityElementsHidden style={[styles.typeDot, { backgroundColor: lessonAccent(theme, lesson.type) }]} />
@@ -611,33 +631,14 @@ export function LessonPlayer({
 						<Title accessibilityRole="header" accessibilityLabel={lesson.title} numberOfLines={3} style={styles.lessonTitle}>{lesson.title}</Title>
 					</View>
 				</View>
-				{finished ? (
-					<View accessibilityLiveRegion="polite" style={[styles.complete, { backgroundColor: theme.primaryTint }]}>
-						<Text accessibilityRole="header" style={[styles.completeTitle, { color: theme.text }]}>Lesson complete 🎉</Text>
-						<Text style={[styles.completeLine, { color: theme.textMuted }]}>{summaryLine(summary)}</Text>
-						<View style={styles.completeActions}>
-							{summary.spoken + summary.skipped + summary.unclear > 0 ? (
-								<Pressable accessibilityRole="button" onPress={() => setRecapToken((token) => token + 1)} style={({ pressed }) => [styles.completeButton, { backgroundColor: pressed ? theme.primaryPressed : theme.primaryFill }]}>
-									<Text style={[styles.completeButtonLabel, { color: theme.onPrimary }]}>Review speaking</Text>
-								</Pressable>
-							) : null}
-							<Pressable accessibilityRole="button" onPress={startOver} style={[styles.completeButton, { backgroundColor: theme.surface }]}>
-								<Text style={[styles.completeButtonLabel, { color: theme.primary }]}>Play again</Text>
-							</Pressable>
-							{onDone ? (
-								<Pressable accessibilityRole="button" onPress={onDone} style={styles.completeLink}>
-									<Text style={[styles.completeButtonLabel, { color: theme.primary }]}>Done</Text>
-								</Pressable>
-							) : null}
-						</View>
+				{showStartOver ? (
+					<View style={styles.resume}>
+						<Body muted style={styles.meta}>Resumed at {formatClock(resumedFromMs)}</Body>
+						<Pressable accessibilityRole="button" onPress={startOver} style={styles.startOver}>
+							<Body style={[styles.startOverLabel, { color: theme.primary }]}>Start over</Body>
+						</Pressable>
 					</View>
-				) : speakingTurn ?? (activeLine ? (
-					<View style={[styles.currentLine, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-						<LessonSpeaker speaker={activeLine.speaker} names={lesson.speakerNames} />
-						<Body style={styles.currentText} numberOfLines={4}>{lineText}</Body>
-						{activeLine.translation ? <Body muted style={styles.currentTranslation} numberOfLines={2}>{lessonDisplayText(activeLine.translation)}</Body> : null}
-					</View>
-				) : null)}
+				) : null}
 				{checks && (canCheckAnswers || Object.keys(results).length > 0) ? (
 					<SpeakingPractice
 						plan={checks}
@@ -645,6 +646,7 @@ export function LessonPlayer({
 						state={checkState}
 						recording={recording !== null}
 						results={results}
+						showControl={!finished}
 						onToggle={toggleSpeakAlong}
 						recapToken={recapToken}
 						onPauseLesson={pauseLesson}
@@ -652,6 +654,32 @@ export function LessonPlayer({
 						onRetry={(id, close) => enableChecks(() => { close(); playSegmentInLesson(id); })}
 					/>
 				) : null}
+				<View style={styles.stage}>
+					{finished ? (
+						<View accessibilityLiveRegion="polite" style={[styles.complete, { backgroundColor: theme.primaryTint }]}>
+							<Text accessibilityRole="header" style={[styles.completeTitle, { color: theme.text }]}>Lesson complete 🎉</Text>
+							<Text style={[styles.completeLine, { color: theme.textMuted }]}>{summaryLine(summary)}</Text>
+							<View style={styles.completeActions}>
+								{summary.spoken + summary.skipped + summary.unclear > 0 ? (
+									<Pressable accessibilityRole="button" onPress={() => setRecapToken((token) => token + 1)} style={({ pressed }) => [styles.completeButton, { backgroundColor: pressed ? theme.primaryPressed : theme.primaryFill }]}>
+										<Text style={[styles.completeButtonLabel, { color: theme.onPrimary }]}>Speaking recap</Text>
+									</Pressable>
+								) : null}
+								{onDone ? (
+									<Pressable accessibilityRole="button" onPress={onDone} style={styles.completeLink}>
+										<Text style={[styles.completeButtonLabel, { color: theme.primary }]}>Done</Text>
+									</Pressable>
+								) : null}
+							</View>
+						</View>
+					) : speakingTurn ?? (activeLine ? (
+						<View style={[styles.currentLine, { borderLeftColor: theme.brand }]}>
+							<LessonSpeaker speaker={activeLine.speaker} names={lesson.speakerNames} />
+							<Body style={styles.currentText} numberOfLines={4}>{lineText}</Body>
+							{activeLine.translation ? <Body muted style={styles.currentTranslation} numberOfLines={2}>{lessonDisplayText(activeLine.translation)}</Body> : null}
+						</View>
+					) : null)}
+				</View>
 			</ScrollView>
 			{reading ? (
 				<View style={styles.content}>
@@ -659,7 +687,8 @@ export function LessonPlayer({
 					{transcript}
 				</View>
 			) : null}
-			<View style={[styles.player, { backgroundColor: theme.surface, borderColor: theme.border, paddingBottom: Math.max(12, insets.bottom + 4) }]}>
+			<View style={[styles.player, { backgroundColor: theme.background, paddingBottom: Math.max(10, insets.bottom + 2) }]}>
+				<LinearGradient pointerEvents="none" colors={[`${theme.background}00`, theme.background]} style={styles.playerFade} />
 				<View
 					ref={scrubberRef}
 					accessibilityRole="adjustable"
@@ -725,7 +754,7 @@ export function LessonPlayer({
 							styles.thumb,
 							{
 								backgroundColor: theme.brand,
-								borderColor: theme.surface,
+								borderColor: theme.background,
 								left: percentWidth(progress * 100),
 							},
 						]}
@@ -733,21 +762,28 @@ export function LessonPlayer({
 				</View>
 				<View style={styles.times}>
 					<Text ref={elapsedRef} style={[styles.time, { color: theme.textMuted }]}>{elapsedLabel}</Text>
-					{showStartOver ? (
-						<Pressable
-							accessibilityRole="button"
-							accessibilityLabel={`Resumed at ${formatClock(resumedFromMs)}. Start over`}
-							accessibilityHint="Plays the lesson from the beginning"
-							onPress={startOver}
-							hitSlop={8}
-							style={[styles.startOver, { backgroundColor: theme.primaryTint }]}
-						>
-							<Text style={[styles.startOverLabel, { color: theme.primary }]}>↺ Start over</Text>
-						</Pressable>
-					) : null}
 					<Text style={[styles.time, styles.timeEnd, { color: theme.textMuted }]}>{totalLabel}</Text>
 				</View>
 				<View style={styles.transport}>
+					<View style={styles.transportSide}>
+						<Pressable
+							ref={speedButton}
+							accessibilityRole="button"
+							accessibilityLabel={`Playback speed ${speeds[speedIndex]} times`}
+							accessibilityHint="Opens playback speed options"
+							onPress={chooseSpeed}
+							style={({ pressed }) => [styles.speedButton, {
+								backgroundColor: pressed || speedIndex !== 1 ? theme.primaryTint : "transparent",
+							}]}
+						>
+							<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.speedIcon}>
+								<View style={[styles.speedDial, { borderColor: theme.primary }]} />
+								<View style={[styles.speedNeedle, { backgroundColor: theme.primary }]} />
+								<View style={[styles.speedHub, { backgroundColor: theme.primary }]} />
+							</View>
+							<Body maxFontSizeMultiplier={1.4} style={[styles.speedValue, { color: theme.primary }]}>{speeds[speedIndex]}×</Body>
+						</Pressable>
+					</View>
 					<Pressable accessibilityRole="button" accessibilityLabel="Back ten seconds" onPress={() => seekBy(-10)} style={styles.skip}>
 						<SkipIcon direction="back" color={theme.text} />
 					</Pressable>
@@ -764,67 +800,62 @@ export function LessonPlayer({
 					<Pressable accessibilityRole="button" accessibilityLabel="Forward ten seconds" onPress={() => seekBy(10)} style={styles.skip}>
 						<SkipIcon direction="forward" color={theme.text} />
 					</Pressable>
-				</View>
-				<View style={styles.tools}>
-					<Pressable
-						accessibilityRole="button"
-						accessibilityLabel={`Playback speed ${speeds[speedIndex]} times`}
-						accessibilityHint="Changes how fast the lesson plays"
-						onPress={changeSpeed}
-						style={({ pressed }) => [styles.tool, { backgroundColor: pressed || speedIndex !== 1 ? theme.primaryTint : theme.surfaceMuted }]}
-					>
-						<Body style={styles.toolText}>Speed</Body>
-						<Body style={[styles.speedValue, { color: theme.primary }]}>{speeds[speedIndex]}×</Body>
-					</Pressable>
-					{lesson.segments.length ? (
-						<Pressable
-							accessibilityRole="button"
-							accessibilityLabel={reading ? "Close full transcript" : "Open full transcript"}
-							accessibilityState={{ expanded: reading }}
-							onPress={onToggleTranscript}
-							style={({ pressed }) => [styles.tool, { backgroundColor: pressed || reading ? theme.primaryTint : theme.surfaceMuted }]}
-						>
-							<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.transcriptIcon}>
-								{reading ? <Body style={[styles.closeTranscriptIcon, { color: theme.primary }]}>×</Body> : (
-									<>
-										<View style={[styles.iconLine, { backgroundColor: theme.text }]} />
-										<View style={[styles.iconLine, { backgroundColor: theme.text }]} />
-										<View style={[styles.iconLine, styles.iconShortLine, { backgroundColor: theme.text }]} />
-									</>
-								)}
-							</View>
-							<Body style={[styles.toolText, reading ? { color: theme.primary } : null]}>Full transcript</Body>
-						</Pressable>
-					) : null}
+					<View style={styles.transportSide}>
+						{lesson.segments.length ? (
+							<Pressable
+								accessibilityRole="button"
+								accessibilityLabel={reading ? "Back to player" : "Full transcript"}
+								accessibilityState={{ expanded: reading }}
+								onPress={onToggleTranscript}
+								style={({ pressed }) => [styles.transcriptTool, {
+									backgroundColor: pressed || reading ? theme.primaryTint : "transparent",
+								}]}
+							>
+								<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.transcriptIcon}>
+									{reading ? <Body maxFontSizeMultiplier={1} style={[styles.backTranscriptIcon, { color: theme.primary }]}>←</Body> : (
+										<View style={[styles.transcriptPage, { borderColor: theme.primary }]}>
+											<View style={[styles.transcriptLine, { backgroundColor: theme.primary }]} />
+											<View style={[styles.transcriptLine, styles.transcriptLineShort, { backgroundColor: theme.primary }]} />
+										</View>
+									)}
+								</View>
+								<Body maxFontSizeMultiplier={1.2} style={[styles.transcriptLabel, { color: theme.primary }]}>
+									{reading ? "Back to\nplayer" : "Full\ntranscript"}
+								</Body>
+							</Pressable>
+						) : null}
+					</View>
 				</View>
 			</View>
 		</View>
 	);
+	return renderPlayer(full, mini);
 }
 
 const styles = StyleSheet.create({
 	full: { flex: 1, minHeight: 0 },
 	content: { flex: 1, minHeight: 0 },
 	hidden: { display: "none" },
-	listening: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 24, gap: 20 },
+	listening: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 16, gap: 14 },
 	identity: { flexDirection: "row", alignItems: "center", gap: 14 },
-	identityCopy: { flex: 1, gap: 4 },
+	identityCopy: { flex: 1, minWidth: 0, gap: 4 },
 	metadata: { flexDirection: "row", alignItems: "center", gap: 7 },
 	typeDot: { width: 7, height: 7, borderRadius: 4 },
 	meta: { flexShrink: 1, fontSize: 13, lineHeight: 18, fontWeight: "700" },
 	lessonTitle: { fontSize: 25, lineHeight: 31 },
-	currentLine: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, padding: 18, gap: 6 },
-	currentText: { fontSize: 20, lineHeight: 28, fontWeight: "600" },
+	stage: { flexGrow: 1, justifyContent: "center", paddingVertical: 6 },
+	currentLine: { borderLeftWidth: 2, paddingLeft: 16, gap: 8 },
+	currentText: { fontSize: 21, lineHeight: 30, fontWeight: "600" },
 	currentTranslation: { fontSize: 15, lineHeight: 22 },
 	readerPrompt: { paddingHorizontal: 24, paddingBottom: 12 },
 	player: {
 		flexShrink: 0,
-		borderTopWidth: StyleSheet.hairlineWidth,
-		paddingHorizontal: 24,
-		paddingTop: 10,
-		gap: 8,
+		paddingHorizontal: 20,
+		paddingTop: 4,
+		gap: 7,
 	},
-	mini: { minHeight: 76, borderTopWidth: StyleSheet.hairlineWidth },
+	playerFade: { position: "absolute", top: -16, height: 16, left: 0, right: 0 },
+	mini: { flex: 1, borderTopWidth: StyleSheet.hairlineWidth },
 	miniTrack: { height: 2 },
 	miniFill: { height: 2 },
 	miniRow: { flex: 1, flexDirection: "row", alignItems: "center", paddingRight: 14 },
@@ -852,9 +883,10 @@ const styles = StyleSheet.create({
 		elevation: 2,
 	},
 	times: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: -6 },
-	time: { fontSize: 12, lineHeight: 16, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 64 },
+	time: { fontSize: 12, lineHeight: 16, fontWeight: "600", fontVariant: ["tabular-nums"] },
 	timeEnd: { textAlign: "right" },
-	startOver: { minHeight: 28, borderRadius: 14, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
+	resume: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+	startOver: { minHeight: 44, paddingHorizontal: 8, justifyContent: "center" },
 	startOverLabel: { fontSize: 13, lineHeight: 17, fontWeight: "700" },
 	complete: { borderRadius: 18, padding: 14, gap: 6, marginBottom: 4 },
 	completeTitle: { fontSize: 19, lineHeight: 25, fontWeight: "800" },
@@ -863,24 +895,30 @@ const styles = StyleSheet.create({
 	completeButton: { minHeight: 40, borderRadius: 12, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
 	completeButtonLabel: { fontSize: 14, lineHeight: 18, fontWeight: "700" },
 	completeLink: { minHeight: 40, justifyContent: "center", paddingHorizontal: 8 },
-	tools: { flexDirection: "row", gap: 10 },
-	tool: { flex: 1, flexDirection: "row", minHeight: 44, alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
-	toolText: { flexShrink: 1, fontSize: 14, lineHeight: 19, fontWeight: "700" },
+	transcriptTool: { width: "100%", minHeight: 44, alignItems: "center", justifyContent: "center", gap: 2, borderRadius: 14 },
+	transcriptLabel: { textAlign: "center", fontSize: 10, lineHeight: 12, fontWeight: "700" },
+	speedButton: { minWidth: 44, minHeight: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", gap: 1 },
+	speedIcon: { width: 18, height: 12 },
+	speedDial: { width: 18, height: 10, borderWidth: 1.5, borderBottomWidth: 0, borderTopLeftRadius: 9, borderTopRightRadius: 9 },
+	speedNeedle: { position: "absolute", left: 8, top: 6, width: 7, height: 1.5, borderRadius: 1, transform: [{ rotate: "-48deg" }] },
+	speedHub: { position: "absolute", left: 7.5, top: 8, width: 3, height: 3, borderRadius: 1.5 },
 	speedValue: { fontSize: 14, lineHeight: 19, fontWeight: "800", fontVariant: ["tabular-nums"] },
-	transcriptIcon: { width: 16, gap: 3 },
-	closeTranscriptIcon: { textAlign: "center", fontSize: 18, lineHeight: 20, fontWeight: "700" },
-	iconLine: { height: 1.5, borderRadius: 1 },
-	iconShortLine: { width: 10 },
-	transport: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 24, paddingBottom: 4 },
-	skip: { width: 50, height: 50, alignItems: "center", justifyContent: "center" },
+	transcriptIcon: { width: 16, height: 16, alignItems: "center", justifyContent: "center" },
+	transcriptPage: { width: 13, height: 16, borderWidth: 1.5, borderRadius: 2.5, paddingHorizontal: 2, justifyContent: "center", gap: 2 },
+	transcriptLine: { height: 1.5, borderRadius: 1 },
+	transcriptLineShort: { width: 4 },
+	backTranscriptIcon: { textAlign: "center", fontSize: 16, lineHeight: 16, fontWeight: "700" },
+	transport: { alignSelf: "center", width: "100%", maxWidth: 360, flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4 },
+	transportSide: { flex: 1, minWidth: 50, alignItems: "center" },
+	skip: { flex: 1, minWidth: 44, height: 50, alignItems: "center", justifyContent: "center" },
 	bigPlay: {
-		width: 66,
-		height: 66,
-		borderRadius: 33,
+		width: 68,
+		height: 68,
+		borderRadius: 34,
 		alignItems: "center",
 		justifyContent: "center",
 		shadowColor: "#0B7A6B",
-		shadowOpacity: 0.32,
+		shadowOpacity: 0.2,
 		shadowRadius: 12,
 		shadowOffset: { width: 0, height: 6 },
 		elevation: 6,

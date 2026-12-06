@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyCapBlocksStart, lessonsReadyToday } from "./daily-quota";
+import { countsTowardCap, dailyCapBlocksStart, lessonsReadyToday } from "./daily-quota";
 
 describe("home daily quota", () => {
   it("blocks another start at the cap", () => {
@@ -9,6 +9,11 @@ describe("home daily quota", () => {
 
   it("leaves the cap unlocked for unlimited accounts", () => {
     expect(dailyCapBlocksStart(3, true)).toBe(false);
+  });
+
+  it("keeps older welcome lessons free", () => {
+    expect(countsTowardCap({ plan: { kind: "welcome", date: "2026-11-24" } })).toBe(false);
+    expect(countsTowardCap({})).toBe(true);
   });
 
   it("keeps a deleted lesson in today's count", () => {

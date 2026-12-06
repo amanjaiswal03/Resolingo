@@ -1,6 +1,7 @@
 import { ActivityIndicator, Alert, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { languageById, type LanguageId, type Lesson, type LessonType } from "@resolingo/shared";
+import type { Lesson, LessonType } from "@resolingo/shared";
+import { FlashcardGlyph } from "@/components/FlashcardGlyph";
 import { LessonArtwork } from "@/components/LessonArtwork";
 import { PressableScale } from "@/components/PressableScale";
 import { generationSteps } from "@/lesson/lesson-flow";
@@ -11,7 +12,6 @@ import { usePlayback } from "@/playback/PlaybackProvider";
 import { darkColors } from "@/theme/colors";
 import { useTheme } from "@/theme/tokens";
 import { DAILY_LESSON_CAP } from "./daily-quota";
-import { typeLabel } from "./lesson-of-the-day";
 import type { TodayCardBackground } from "./today-card-background";
 import { preparingLine, todayPlaybackLabel, type TodayHero as HeroState } from "./today-hero";
 
@@ -64,7 +64,7 @@ const ACTIVE_HINTS = {
 
 const RETRY_HINT = "Failed attempts don’t count toward your daily limit.";
 
-const NEXT_LESSON_COPY = {
+const CREATE_LESSON_COPY = {
   conversation: {
     title: "Practice an everyday conversation",
     description: "Listen to a short scene and practice what you’d say in reply.",
@@ -75,20 +75,9 @@ const NEXT_LESSON_COPY = {
   },
 } as const;
 
-const WELCOME_POINTS = [
-  "Short audio lessons, 5 to 8 minutes",
-  "Answer out loud at every pause",
-  "Each lesson builds on the last one",
-] as const;
-
-function languageName(id: LanguageId): string {
-  return languageById[id]?.label.replace(/\s*\(.*\)$/u, "") ?? id;
-}
-
 export type HeroActions = {
-  startPick: () => void;
-  openSkills: () => void;
-  startNext: (type: Exclude<LessonType, "phrase">) => void;
+  openReview: () => void;
+  create: (type: Exclude<LessonType, "phrase">) => void;
   play: (lessonId: string) => void;
   retry: (lessonId: string) => void;
   dismiss: (lessonId: string) => void;
@@ -101,95 +90,33 @@ type PlayableAlignment = {
   measure: (section: PlayableSection, height: number) => void;
 };
 
-export function TodayHero({ hero, background, hintIndex, nativeLanguage, targetLanguage, starting, busy, actions, playableAlignment }: {
-  hero: Exclude<HeroState, { kind: "loading" }>;
+export function TodayHero({ hero, background, hintIndex, busy, actions, playableAlignment }: {
+  hero: HeroState;
   background: TodayCardBackground;
   hintIndex: number;
-  nativeLanguage: LanguageId;
-  targetLanguage: LanguageId;
-  starting: boolean;
   busy: boolean;
   actions: HeroActions;
   playableAlignment: PlayableAlignment;
 }) {
   const theme = useTheme();
   switch (hero.kind) {
-    case "pick": {
-      const { pick } = hero;
-      const welcome = pick.kind === "welcome";
-      const label = hero.blocked ? "Daily limit reached"
-        : starting ? "Starting…"
-        : busy ? "Another lesson is preparing"
-        : hero.retry ? "Try again"
-        : welcome ? "Start my first lesson"
-        : "Create lesson";
-      const hint = hero.blocked ? "New lessons are available again tomorrow."
-        : hero.retry ? RETRY_HINT
-        : welcome ? "Set aside a few minutes to focus on the audio."
-        : "It usually takes about a minute to prepare.";
-      return (
-        <Shell
-          background={background}
-          hint={hint}
-          action={
-            <PrimaryButton
-              palette={background}
-              label={label}
-              icon={label === "Create lesson" ? "+" : undefined}
-              disabled={hero.blocked || starting || busy}
-              onPress={actions.startPick}
-              accessibilityLabel={`${label}: ${pick.title}`}
-            />
-          }
-        >
-          <CardHeader
-            label={welcome ? "Your first lesson" : "Lesson of the day"}
-            type={pick.type}
-            level={welcome ? undefined : pick.level}
-          />
-          {welcome ? (
-            <View style={styles.chips} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Chip label={languageName(nativeLanguage)} />
-              <Text style={[styles.arrow, { color: theme.textMuted }]}>→</Text>
-              <Chip label={languageName(targetLanguage)} color={theme.primaryTint} />
-            </View>
-          ) : null}
-          <View style={styles.copy}>
-            <CardTitle>{pick.title}</CardTitle>
-            <Text style={[styles.body, { color: theme.textMuted }]} maxFontSizeMultiplier={1.5}>{pick.why}</Text>
-          </View>
-          {welcome ? (
-            <View style={styles.points}>
-              {WELCOME_POINTS.map((point) => (
-                <View key={point} style={styles.point}>
-                  <View style={[styles.pointDot, { backgroundColor: theme.primary }]} />
-                  <Text style={[styles.pointText, { color: theme.text }]} maxFontSizeMultiplier={1.5}>{point}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-        </Shell>
-      );
-    }
     case "review":
       return (
         <Shell background={background}
-          hint={hero.hasCompletedLesson ? "Pick a topic or try a quick mix in Skills." : "Open Skills to see how practice works."}
-          action={<PrimaryButton palette={background} label="Start review" icon="↻" onPress={actions.openSkills} />}>
+          hint={hero.hasCompletedLesson ? "Up to five questions, starting with what’s due." : "Finish a lesson to unlock review."}
+          action={<PrimaryButton palette={background} label="Start review" icon="flashcards" onPress={actions.openReview} />}>
           <CardHeader label="Review" />
           <View style={styles.copy}>
             <CardTitle>Practice what you learned</CardTitle>
             <Text style={[styles.body, { color: theme.textMuted }]} maxFontSizeMultiplier={1.5}>
-              {hero.hasCompletedLesson
-                ? "Recall words, grammar patterns, and phrases from your lessons."
-                : "Once you finish a lesson, you can review its words and phrases in Skills."}
+              Recall words, grammar patterns, and phrases from your lessons.
             </Text>
           </View>
         </Shell>
       );
-    case "next": {
-      const { title, description } = NEXT_LESSON_COPY[hero.type];
-      const creating = !hero.blocked && (busy || starting);
+    case "create": {
+      const { title, description } = CREATE_LESSON_COPY[hero.type];
+      const creating = !hero.blocked && busy;
       const label = creating ? "Another lesson is preparing" : "Create lesson";
       const hint = hero.blocked ? "You can make another new lesson tomorrow."
         : creating ? "You can create this lesson when the current one is ready."
@@ -199,7 +126,7 @@ export function TodayHero({ hero, background, hintIndex, nativeLanguage, targetL
           Alert.alert("You’re out of lessons for today", `You’ve reached your limit of ${DAILY_LESSON_CAP} new lessons. Come back tomorrow to create another.`);
           return;
         }
-        actions.startNext(hero.type);
+        actions.create(hero.type);
       };
       return (
         <Shell
@@ -212,11 +139,12 @@ export function TodayHero({ hero, background, hintIndex, nativeLanguage, targetL
               icon={hero.blocked ? "🔒" : creating ? undefined : "+"}
               disabled={creating}
               onPress={onCreate}
-              accessibilityLabel={hero.blocked ? "Create lesson locked. Daily limit reached." : label}
+              accessibilityLabel={hero.blocked ? `Create a ${hero.type} lesson locked. Daily limit reached.`
+                : creating ? label : `Create a ${hero.type} lesson`}
             />
           }
         >
-          <CardHeader label="Next lesson" type={hero.type} />
+          <CardHeader label="New lesson" type={hero.type} />
           <View style={styles.copy}>
             <CardTitle>{title}</CardTitle>
             <Text style={[styles.body, { color: theme.textMuted }]} maxFontSizeMultiplier={1.5}>{description}</Text>
@@ -233,7 +161,7 @@ export function TodayHero({ hero, background, hintIndex, nativeLanguage, targetL
           hint={RETRY_HINT}
           action={
             <>
-              <PrimaryButton palette={background} label="Try again" disabled={starting || busy} onPress={() => actions.retry(hero.lesson.id)} />
+              <PrimaryButton palette={background} label="Try again" disabled={busy} onPress={() => actions.retry(hero.lesson.id)} />
               <QuietButton label="Not now" onPress={() => actions.dismiss(hero.lesson.id)} />
             </>
           }
@@ -245,20 +173,6 @@ export function TodayHero({ hero, background, hintIndex, nativeLanguage, targetL
     case "ready":
     case "done":
       return <Playable hero={hero} background={background} hintIndex={hintIndex} alignment={playableAlignment} onPlay={() => actions.play(hero.lesson.id)} />;
-    case "capped":
-      return (
-        <Shell
-          background={background}
-          hint="Replay and try saying the answers from memory."
-          action={<PrimaryButton palette={background} label="Replay your last lesson" onPress={() => actions.play(hero.lastLesson.id)} accessibilityLabel={`Replay ${hero.lastLesson.title}`} />}
-        >
-          <CardHeader label="See you tomorrow" type={hero.lastLesson.type} tick />
-          <View style={styles.copy}>
-            <CardTitle>That’s all for new lessons today</CardTitle>
-            <Text style={[styles.body, { color: theme.textMuted }]} maxFontSizeMultiplier={1.5}>A fresh lesson will be waiting tomorrow.</Text>
-          </View>
-        </Shell>
-      );
   }
 }
 
@@ -267,7 +181,7 @@ function Preparing({ hero, background }: { hero: Extract<HeroState, { kind: "pre
   const steps = generationSteps(hero.status);
   return (
     <Shell background={background} hint="You can come back when the lesson is ready." busyLabel={`${lessonTypeName(hero.type)}. ${hero.title}, ${hero.progress}% prepared. ${preparingLine(hero.status)}.`}>
-      <CardHeader label={hero.welcome ? "Preparing your first lesson" : hero.fromPick ? "Lesson of the day" : "Preparing your lesson"} side={`${hero.progress}% done`} type={hero.type} />
+      <CardHeader label="Preparing your lesson" side={`${hero.progress}% done`} type={hero.type} />
       <CardTitle>{hero.title}</CardTitle>
       <View style={[styles.track, { backgroundColor: theme.border }]}><View style={[styles.fill, { backgroundColor: theme.primary, width: percentWidth(Math.max(4, hero.progress)) }]} /></View>
       <View style={styles.steps} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -289,7 +203,7 @@ function Preparing({ hero, background }: { hero: Extract<HeroState, { kind: "pre
 }
 
 function lessonTypeName(type: LessonType): string {
-  return type === "phrase" ? "Phrase practice" : typeLabel[type];
+  return type === "phrase" ? "Phrase practice" : type === "grammar" ? "Grammar" : "Conversation";
 }
 
 function LessonCardCopy({ lesson, subtitle, background, hasArtwork }: {
@@ -356,7 +270,7 @@ function Playable({ hero, background, hintIndex, alignment, onPlay }: {
       }
     >
       <View onLayout={(event) => alignment.measure("header", event.nativeEvent.layout.height)}>
-        <CardHeader label={hero.fromPick ? "Lesson of the day" : done ? "Completed today" : "Today’s lesson"} side={hero.fromPick && done ? "Completed" : undefined} type={hero.lesson.type} tick={done} />
+        <CardHeader label={done ? "Completed today" : "Today’s lesson"} type={hero.lesson.type} tick={done} />
       </View>
       <View
         onLayout={(event) => alignment.measure("title", event.nativeEvent.layout.height)}
@@ -389,19 +303,6 @@ function bannerColors(page: string, { colors }: TodayCardBackground): readonly [
     mixColor(page, colors[2], 0.15 * strength),
     page,
   ];
-}
-
-/** Shown while today's lesson loads, at about the same height so the page does not jump. */
-export function TodayHeroPlaceholder({ background }: { background: TodayCardBackground }) {
-  const theme = useTheme();
-  return (
-    <LinearGradient colors={bannerColors(theme.background, background)} locations={background.stops} style={[styles.card, styles.placeholder]} accessibilityLabel="Loading today’s lesson">
-      <View style={[styles.bar, { backgroundColor: theme.border, width: "42%" }]} />
-      <View style={[styles.bar, styles.barTall, { backgroundColor: theme.border, width: "82%" }]} />
-      <View style={[styles.bar, { backgroundColor: theme.border, width: "60%" }]} />
-      <View style={[styles.bar, styles.barButton, { backgroundColor: theme.border }]} />
-    </LinearGradient>
-  );
 }
 
 /** Keep the abstract motif in the top-right artwork band. */
@@ -570,11 +471,10 @@ function CardTitle({ children }: { children: string }) {
 }
 
 /** Keep the status and lesson type together in the top-left artwork band. */
-function CardHeader({ label, side, type, level, tick }: {
+function CardHeader({ label, side, type, tick }: {
   label: string;
   side?: string | undefined;
   type?: LessonType | undefined;
-  level?: string | undefined;
   tick?: boolean;
 }) {
   const theme = useTheme();
@@ -584,23 +484,11 @@ function CardHeader({ label, side, type, level, tick }: {
       <Text style={[styles.eyebrow, { color: theme.primary }]} maxFontSizeMultiplier={1.4}>{tick ? "✓ " : ""}{label}</Text>
       {side ? <Text style={[styles.side, { color: theme.textMuted }]} maxFontSizeMultiplier={1.4}>{side}</Text> : null}
       {type ? (
-        <View style={[styles.chips, styles.typeRow]}>
-          <View style={styles.typeLabel}>
-            <View style={[styles.typeDot, { backgroundColor: typeColor }]} />
-            <Text style={[styles.typeText, { color: theme.text }]} maxFontSizeMultiplier={1.4}>{lessonTypeName(type)}</Text>
-          </View>
-          {level ? <Chip label={level} /> : null}
+        <View style={styles.typeLabel}>
+          <View style={[styles.typeDot, { backgroundColor: typeColor }]} />
+          <Text style={[styles.typeText, { color: theme.text }]} maxFontSizeMultiplier={1.4}>{lessonTypeName(type)}</Text>
         </View>
       ) : null}
-    </View>
-  );
-}
-
-function Chip({ label, color }: { label: string; color?: string }) {
-  const theme = useTheme();
-  return (
-    <View style={[styles.chip, { backgroundColor: color ?? theme.surfaceMuted }]}>
-      <Text style={[styles.chipText, { color: color ? theme.primary : theme.text }]} maxFontSizeMultiplier={1.4}>{label}</Text>
     </View>
   );
 }
@@ -608,7 +496,7 @@ function Chip({ label, color }: { label: string; color?: string }) {
 function PrimaryButton({ palette, label, icon, onPress, disabled, loading, playing, accessibilityLabel }: {
   palette: TodayCardBackground;
   label: string;
-  icon?: string | undefined;
+  icon?: "+" | "🔒" | "▶" | "flashcards" | undefined;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
@@ -620,11 +508,12 @@ function PrimaryButton({ palette, label, icon, onPress, disabled, loading, playi
   const dark = theme.background === darkColors.background;
   const fillStrength = playing ? (dark ? 0.32 : 0.55) : (dark ? 0.22 : 0.38);
   const labelColor = mixColor(theme.text, palette.accent, dark ? 0.15 : 0.27);
+  const buttonColor = mixColor(theme.surface, palette.colors[1], fillStrength);
   return (
     <PressableScale onPress={onPress} disabled={inactive} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: inactive, busy: Boolean(loading) }}
       style={[styles.primary, {
-        backgroundColor: mixColor(theme.surface, palette.colors[1], fillStrength),
+        backgroundColor: buttonColor,
         borderColor: mixColor(theme.border, palette.accent, playing ? 0.72 : 0.47),
       }, inactive && styles.primaryDisabled]}>
       {loading ? <ActivityIndicator color={labelColor} /> : playing ? (
@@ -633,6 +522,8 @@ function PrimaryButton({ palette, label, icon, onPress, disabled, loading, playi
             <View key={height} style={[styles.playingBar, { height, backgroundColor: labelColor }]} />
           ))}
         </View>
+      ) : icon === "flashcards" ? (
+        <FlashcardGlyph color={labelColor} backgroundColor={buttonColor} />
       ) : icon ? (
         <Text accessible={false} style={[styles.primaryIcon, { color: labelColor }]}>{icon}</Text>
       ) : null}
@@ -664,23 +555,14 @@ const styles = StyleSheet.create({
   topRow: { maxWidth: "79%", gap: 2 },
   eyebrow: { fontSize: 14, lineHeight: 18, fontWeight: "800" },
   side: { fontSize: 13, lineHeight: 16, fontWeight: "700" },
-  chips: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  typeRow: { marginTop: 4 },
-  typeLabel: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
+  typeLabel: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, marginTop: 4 },
   typeDot: { width: 7, height: 7, borderRadius: 4 },
   typeText: { fontSize: 13, lineHeight: 18, fontWeight: "700", flexShrink: 1 },
-  chip: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  chipText: { fontSize: 13, lineHeight: 17, fontWeight: "800" },
-  arrow: { fontSize: 16, fontWeight: "800" },
   copy: { gap: 6 },
   copyRow: { flexDirection: "row", alignItems: "center", gap: 14 },
   copyColumn: { flex: 1, minWidth: 0 },
   title: { fontSize: 28, lineHeight: TITLE_LINE_HEIGHT, fontWeight: "800", letterSpacing: -0.4, includeFontPadding: false },
   body: { fontSize: 16, lineHeight: 22 },
-  points: { gap: 7 },
-  point: { flexDirection: "row", alignItems: "center", gap: 10 },
-  pointDot: { width: 7, height: 7, borderRadius: 4 },
-  pointText: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   primary: { alignSelf: "center", maxWidth: "100%", minHeight: 44, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 14, paddingVertical: 6 },
   primaryDisabled: { opacity: 0.7 },
   primaryText: { flexShrink: 1, fontSize: 14, lineHeight: 19, fontWeight: "700" },
@@ -701,8 +583,4 @@ const styles = StyleSheet.create({
   stepDot: { width: 8, height: 8, borderRadius: 4 },
   stepText: { fontSize: 16, lineHeight: 21 },
   stepTextActive: { fontWeight: "700" },
-  placeholder: { minHeight: 340, justifyContent: "center", gap: 14 },
-  bar: { height: 12, borderRadius: 6 },
-  barTall: { height: 28, borderRadius: 8 },
-  barButton: { height: 56, borderRadius: 18, marginTop: 8 },
 });

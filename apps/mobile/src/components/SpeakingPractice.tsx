@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { answerModels, type AnswerPlan, type PracticePrompt } from "@/lesson/answer-windows";
@@ -25,6 +25,7 @@ type Props = {
   available: boolean;
   recording: boolean;
   results: Record<string, VoiceResult>;
+  showControl: boolean;
   onToggle: () => void;
   /** Opens the recap each time this number changes, for the end-of-lesson card. */
   recapToken?: number;
@@ -33,7 +34,7 @@ type Props = {
   onRetry: (segmentId: string, onReady: () => void) => void;
 };
 
-export function SpeakingPractice({ plan, state, available, recording, results, onToggle, recapToken = 0, onPauseLesson, onPlayInLesson, onRetry }: Props) {
+export function SpeakingPractice({ plan, state, available, recording, results, showControl, onToggle, recapToken = 0, onPauseLesson, onPlayInLesson, onRetry }: Props) {
   const theme = useTheme();
   const [showRecap, setShowRecap] = useState(false);
   const seenRecap = useRef(recapToken);
@@ -52,31 +53,34 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
   const close = () => setShowRecap(false);
 
   return (
-    <View style={[styles.practiceBar, { backgroundColor: theme.surfaceMuted }]}>
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel="Speak along"
-        accessibilityHint="Get optional feedback on spoken answers"
-        accessibilityState={{ checked: enabled, disabled: starting || !available, busy: starting }}
-        disabled={starting || !available}
-        onPress={onToggle}
-        style={styles.practiceToggle}
-      >
-        <LineMic color={listening ? theme.coral : enabled ? theme.primary : theme.textMuted} />
-        <View style={styles.practiceText}>
-          <Body style={styles.controlLabel}>Speak along</Body>
-          <Body muted style={styles.small}>
-            {listening ? "Listening now" : enabled ? "Speak at the tone" : starting ? "Setting up speech…" : "Optional answer feedback"}
-          </Body>
+    <>
+      {showControl ? (
+        <View style={[styles.practiceBar, { borderColor: theme.border }]}>
+          <View style={styles.practiceRow}>
+            <LineMic color={listening ? theme.coral : enabled ? theme.primary : theme.textMuted} />
+            <View style={styles.practiceText}>
+              <Body style={styles.controlLabel}>Speak along</Body>
+              <Body muted style={styles.small}>{starting ? "Setting up answer checking…"
+                : !available ? "Answer checking is unavailable" : enabled ? "Checks your answers at the tone" : "Listen only"}</Body>
+            </View>
+            <Switch
+              accessibilityLabel="Speak along"
+              accessibilityHint="Check your spoken answers during the lesson"
+              accessibilityState={{ checked: enabled, disabled: starting || !available, busy: starting }}
+              disabled={starting || !available}
+              trackColor={{ true: theme.primaryFill }}
+              value={enabled}
+              hitSlop={7}
+              onValueChange={onToggle}
+            />
+          </View>
+          {rows.length ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Speaking recap, ${rows.length} prompts`}
+              onPress={() => setShowRecap(true)} style={styles.reviewButton}>
+              <Body style={[styles.controlLabel, { color: theme.primary }]}>Speaking recap ›</Body>
+            </Pressable>
+          ) : null}
         </View>
-        <View accessibilityElementsHidden style={[styles.practiceState, { backgroundColor: enabled ? theme.primaryTint : theme.surface }]}>
-          <Body style={[styles.small, { color: enabled ? theme.primary : theme.textMuted }]}>{starting ? "…" : enabled ? "On" : "Off"}</Body>
-        </View>
-      </Pressable>
-      {rows.length ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`Review ${rows.length} speaking prompts`} onPress={() => setShowRecap(true)} style={styles.reviewButton}>
-          <Body style={[styles.controlLabel, { color: theme.primary }]}>Review</Body>
-        </Pressable>
       ) : null}
       <Modal visible={showRecap} animationType="slide" presentationStyle="pageSheet" backdropColor={theme.background} onRequestClose={close}>
         {/* Modal keeps its children mounted until the iOS dismissal animation ends. */}
@@ -88,7 +92,7 @@ export function SpeakingPractice({ plan, state, available, recording, results, o
           onRetry={available && !starting ? onRetry : undefined}
         />
       </Modal>
-    </View>
+    </>
   );
 }
 
@@ -249,7 +253,7 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
       <View accessibilityLiveRegion="polite" style={[styles.turnCard, { backgroundColor: theme.primaryTint, borderColor: theme.brand }]}>
         <View style={styles.turnHeader}>
           <View style={[styles.liveDot, { backgroundColor: theme.coral }]} />
-          <Body style={[styles.turnEyebrow, { color: theme.primary }]}>YOUR TURN · SPEAK NOW</Body>
+          <Body style={[styles.turnEyebrow, { color: theme.primary }]}>Your turn</Body>
           {onSkip ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Skip this answer" onPress={onSkip} hitSlop={8} style={styles.turnSkip}>
               <Body style={[styles.controlLabel, { color: theme.primary }]}>Skip</Body>
@@ -287,21 +291,20 @@ export function YourTurnCard({ turn, language, partial, onSkip }: { turn: Curren
 }
 
 const styles = StyleSheet.create({
-  turnCard: { borderRadius: 18, borderWidth: 2, padding: 14, gap: 6 },
+  turnCard: { borderRadius: 18, borderWidth: 1, padding: 14, gap: 6 },
   turnHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
   liveDot: { width: 10, height: 10, borderRadius: 5 },
-  turnEyebrow: { flex: 1, fontSize: 12, lineHeight: 16, fontWeight: "800", letterSpacing: 0.6 },
-  turnSkip: { minHeight: 32, justifyContent: "center" },
+  turnEyebrow: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "800" },
+  turnSkip: { minHeight: 44, justifyContent: "center" },
   turnPrompt: { fontSize: 19, lineHeight: 25 },
   turnModel: { fontSize: 19, lineHeight: 26, fontWeight: "700" },
-  practiceBar: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", borderRadius: 15, paddingHorizontal: 12, columnGap: 8 },
-  practiceToggle: { flex: 1, minHeight: 53, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
+  practiceBar: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
+  practiceRow: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   practiceText: { flex: 1 },
-  practiceState: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
   lineMic: { width: 20, height: 22, alignItems: "center" },
   small: { fontSize: 12, lineHeight: 17 },
   controlLabel: { fontSize: 14, lineHeight: 21, fontWeight: "700" },
-  reviewButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 4 },
+  reviewButton: { alignSelf: "flex-start", minHeight: 44, justifyContent: "center", paddingHorizontal: 3 },
   sheet: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 22, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   sheetTitle: { flex: 1, fontSize: 27, lineHeight: 34 },
