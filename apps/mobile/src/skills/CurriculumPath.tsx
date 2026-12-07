@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AppState, LayoutAnimation, Pressable, StyleSheet, View } from "react-native";
 import { useIsFocused } from "expo-router";
-import type { CefrLevel } from "@resolingo/shared";
+import type { CefrLevel, LanguageId } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Body, Heading } from "@/components/Typography";
@@ -10,7 +10,7 @@ import { advanceLearningLevel, claimLevelInvitation } from "@/services/curriculu
 import { report } from "@/services/telemetry";
 import { useTheme } from "@/theme/tokens";
 import type { curriculumProgress } from "./curriculum-progress";
-import { allLevels, bandName, levelJourney, skillKindLabels, type LevelStage, type MilestoneStrength } from "./level-journey";
+import { allLevels, bandName, grammarCoverage, levelJourney, levelReadiness, skillKindLabels, strengthBand, type LevelStage, type MilestoneStrength } from "./level-journey";
 import type { LanguagePair, ProgressByCard, Skills } from "./model";
 
 type Path = ReturnType<typeof curriculumProgress>;
@@ -45,7 +45,11 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
   }, []);
 
   const nextLevel = milestonePath?.nextLevel;
-  const ready = milestonePath?.ready === true;
+  const journey = useMemo(() => skills ? levelJourney(currentLevel, skills, progress) : null, [currentLevel, progress, skills]);
+  // Only suggest moving up once both the official checks and skill strength say so.
+  const grammar = useMemo(() => skills ? grammarCoverage(currentLevel, pair.targetLanguage, skills, progress) : [],
+    [currentLevel, pair.targetLanguage, progress, skills]);
+  const ready = Boolean(journey && levelReadiness(journey, grammar, officialChecks(milestonePath)).ready);
 
   const startLevel = useCallback(async (target: CefrLevel) => {
     setUpgrading(true);
@@ -86,49 +90,33 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
     return () => { active = false; };
   }, [appActive, canInvite, currentLevel, expanded, focused, nativeLanguage, nextLevel, playbackState, ready, startLevel, uid, upgrading]);
 
-  const journey = useMemo(() => skills ? levelJourney(currentLevel, skills, progress) : null, [currentLevel, progress, skills]);
-  const [open, setOpen] = useState<string | null>(null);
-
   if (!journey) return (
     <Card>
       <Body style={styles.description}>{unavailable ? "Level progress is temporarily unavailable." : "Loading your progress…"}</Body>
     </Card>
   );
-  const shown = open ?? journey.milestones.find((item) => item.upNext)?.id;
+  const overall = strengthBand(journey.fraction, journey.milestones.some((item) => item.started));
 
   return (
     <Card style={styles.path}>
       <View style={styles.intro}>
-        <View style={styles.introRow}>
-          <Body style={[styles.level, { color: theme.primary }]}>Level {journey.level}</Body>
-          <Body muted style={styles.small}>{journey.strong} of {journey.total} strong</Body>
-        </View>
+        <Body style={[styles.level, { color: theme.primary }]}>Level {journey.level}</Body>
         <Heading accessibilityRole="header" style={styles.headline}>{journey.destination.name}</Heading>
-        <Body muted style={styles.description}>{journey.destination.summary}</Body>
       </View>
-
       <LevelLadder stages={journey.stages} />
-
-      <View style={styles.milestones}>
-        {journey.milestones.map((milestone) => (
-          <MilestoneRow key={milestone.id} milestone={milestone} expanded={shown === milestone.id}
-            onToggle={() => {
-              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-              setOpen(shown === milestone.id ? "" : milestone.id);
-            }} />
-        ))}
-      </View>
-
-      <View style={[styles.goal, { borderColor: theme.border }]}>
-        <GoalGlyph color={ready ? theme.primary : theme.textMuted} filled={ready} />
-        <Body style={[styles.goalText, ready ? { fontWeight: "700" } : { color: theme.textMuted }]}>
-          {ready && nextLevel ? `You’re ready for ${nextLevel}. Move up when you feel ready.` : journey.goal}
+      {ready && nextLevel ? (
+        <>
+          <Body style={styles.description}>You’re ready for {nextLevel}. Move up when you feel ready.</Body>
+          <Button label={`Move to ${nextLevel}`} loading={upgrading} onPress={() => void startLevel(nextLevel)} />
+        </>
+      ) : (
+        <Body muted style={styles.description}>
+          {overall === 0 ? "Finish a lesson to start building this level."
+            : `${bandName(overall)} overall. ${journey.strong} of ${journey.total} abilities strong.`}
         </Body>
-      </View>
-      {ready && nextLevel ? <Button label={`Move to ${nextLevel}`} loading={upgrading}
-        onPress={() => void startLevel(nextLevel)} /> : null}
+      )}
       <Pressable accessibilityRole="button" onPress={onOpenLevels} style={styles.historyLink}>
-        <Body style={[styles.link, { color: theme.primary }]}>See all levels</Body>
+        <Body style={[styles.link, { color: theme.primary }]}>See your progress</Body>
       </Pressable>
     </Card>
   );
@@ -219,6 +207,19 @@ function MilestoneRow({ milestone, expanded, onToggle }: { milestone: MilestoneS
   );
 }
 
+function officialChecks(path: Path | null) {
+  if (!path || !Array.isArray(path.abilities)) return null;
+  return { demonstrated: path.abilities.filter((ability) => ability.demonstrated).length, total: path.abilities.length, retained: path.retained, ready: path.ready };
+}
+
+function CheckMark({ color, size }: { color: string; size: number }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ width: size, height: size * 0.55, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: color,
+        transform: [{ translateY: -size * 0.12 }, { rotate: "-45deg" }] }} />
+  );
+}
+
 /** A small pennant on a pole: the next level you're building toward. */
 function GoalGlyph({ color, filled }: { color: string; filled: boolean }) {
   return (
@@ -229,17 +230,81 @@ function GoalGlyph({ color, filled }: { color: string; filled: boolean }) {
   );
 }
 
-export function AllLevels({ skills, progress, currentLevel }: { skills: Skills; progress: ProgressByCard; currentLevel: CefrLevel }) {
+/** The detail sheet: this level's abilities with their strength, then the rest of the path. */
+export function LevelProgress({ skills, progress, currentLevel, path, language }: {
+  skills: Skills; progress: ProgressByCard; currentLevel: CefrLevel; path: Path | null; language: LanguageId;
+}) {
   const theme = useTheme();
-  const levels = useMemo(() => allLevels(skills, progress), [progress, skills]);
+  const journey = useMemo(() => levelJourney(currentLevel, skills, progress), [currentLevel, progress, skills]);
+  const levels = useMemo(() => allLevels(skills, progress).filter((group) => group.level !== currentLevel), [currentLevel, progress, skills]);
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = open ?? journey.milestones.find((item) => item.upNext)?.id;
+  const grammar = useMemo(() => grammarCoverage(currentLevel, language, skills, progress), [currentLevel, language, progress, skills]);
+  const official = officialChecks(path);
+  const readiness = levelReadiness(journey, grammar, official);
+  const [grammarOpen, setGrammarOpen] = useState(false);
   return (
     <View style={styles.history}>
+      <View style={styles.path}>
+        <View style={styles.intro}>
+          <Body style={[styles.level, { color: theme.primary }]}>Level {journey.level}</Body>
+          <Heading accessibilityRole="header" style={styles.headline}>{journey.destination.name}</Heading>
+          <Body muted style={styles.description}>{journey.destination.summary}</Body>
+        </View>
+        {journey.nextLevel ? (
+          <View style={[styles.requirements, { borderColor: theme.border }]}>
+            <View style={styles.goalHead}>
+              <GoalGlyph color={readiness.ready ? theme.primary : theme.textMuted} filled={readiness.ready} />
+              <Body style={styles.requirementsTitle}>To move up to {journey.nextLevel}</Body>
+            </View>
+            {readiness.requirements.map((item) => (
+              <View key={item.id} accessible accessibilityLabel={`${item.label}. ${item.done ? "Done" : item.detail ?? "Not yet"}.`} style={styles.requirement}>
+                <View style={[styles.box, { borderColor: item.done ? theme.brand : theme.border, backgroundColor: item.done ? theme.brand : "transparent" }]}>
+                  {item.done ? <CheckMark color={theme.navy} size={9} /> : null}
+                </View>
+                <Body style={[styles.requirementText, item.done ? null : { color: theme.textMuted }]}>{item.label}</Body>
+                {item.detail && !item.done ? <Body muted style={styles.requirementCount}>{item.detail}</Body> : null}
+              </View>
+            ))}
+            <Body muted style={styles.partNote}>
+              {!official
+                ? "Level checks aren’t available for this language yet, so we won’t suggest moving up on our own. You can change your level in settings."
+                : "We’ll suggest moving up only when all of these are done."}
+            </Body>
+          </View>
+        ) : null}
+        <View style={styles.milestones}>
+          {journey.milestones.map((milestone) => (
+            <MilestoneRow key={milestone.id} milestone={milestone} expanded={shown === milestone.id}
+              onToggle={() => {
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setOpen(shown === milestone.id ? "" : milestone.id);
+              }} />
+          ))}
+        </View>
+        <View style={[styles.grammar, { borderColor: theme.border }]}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: grammarOpen }}
+            onPress={() => { LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); setGrammarOpen(!grammarOpen); }}
+            style={styles.grammarHead}>
+            <Body style={styles.requirementsTitle}>{journey.level} grammar</Body>
+            <Body style={[styles.link, { color: theme.primary }]}>
+              {grammar.filter((topic) => topic.band >= 3).length} of {grammar.length} strong  {grammarOpen ? "Hide" : "Show"}
+            </Body>
+          </Pressable>
+          {grammarOpen ? grammar.map((topic) => (
+            <View key={topic.id} accessible accessibilityLabel={`${topic.title}. ${bandName(topic.band)}.`} style={styles.levelRow}>
+              <View style={styles.milestoneHead}>
+                <Body style={[styles.topicLabel, topic.examples ? null : { color: theme.textMuted }]}>{topic.title}</Body>
+                <Body style={[styles.band, { color: topic.band >= 3 ? theme.primary : theme.textMuted }]}>{bandName(topic.band)}</Body>
+              </View>
+              <StrengthMeter strength={topic.strength} height={5} />
+            </View>
+          )) : null}
+        </View>
+      </View>
       {levels.map((group) => (
         <View key={group.level} style={styles.historyGroup}>
-          <View style={styles.introRow}>
-            <Body style={[styles.level, { color: theme.primary }]}>Level {group.level}</Body>
-            {group.level === currentLevel ? <Body muted style={styles.small}>You’re here</Body> : null}
-          </View>
+          <Body style={[styles.level, { color: theme.primary }]}>Level {group.level}</Body>
           <Heading accessibilityRole="header" style={styles.groupTitle}>{group.destination.name}</Heading>
           <View style={styles.levelRows}>
             {group.milestones.map((milestone) => (
@@ -290,6 +355,16 @@ const styles = StyleSheet.create({
   partMeter: { flex: 1 },
   partCount: { width: 26, textAlign: "right", fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },
   partNote: { fontSize: 12, lineHeight: 17, marginTop: 2 },
+  grammar: { gap: 12, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 14 },
+  grammarHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 32, gap: 10 },
+  topicLabel: { flex: 1, fontSize: 14, lineHeight: 19, fontWeight: "600" },
+  requirements: { gap: 10, borderWidth: StyleSheet.hairlineWidth, borderRadius: 16, padding: 14 },
+  goalHead: { flexDirection: "row", gap: 10, alignItems: "center" },
+  requirementsTitle: { fontSize: 15, lineHeight: 20, fontWeight: "700" },
+  requirement: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
+  box: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center", marginTop: 0 },
+  requirementCount: { fontSize: 13, lineHeight: 20, fontVariant: ["tabular-nums"] },
+  requirementText: { flex: 1, fontSize: 14, lineHeight: 20 },
   goal: { flexDirection: "row", gap: 12, alignItems: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 14 },
   goalGlyph: { width: 20, height: 20, alignItems: "center", flexDirection: "row", justifyContent: "center" },
   pole: { width: 2, height: 18, borderRadius: 1 },
@@ -297,7 +372,7 @@ const styles = StyleSheet.create({
   goalText: { flex: 1, fontSize: 14, lineHeight: 20 },
   historyLink: { minHeight: 44, justifyContent: "center", marginVertical: -10 },
   link: { fontSize: 14, lineHeight: 20, fontWeight: "700" },
-  history: { gap: 30 },
+  history: { gap: 32 },
   historyGroup: { gap: 2 },
   groupTitle: { fontSize: 20, lineHeight: 26, marginBottom: 10 },
   levelRows: { gap: 14 },

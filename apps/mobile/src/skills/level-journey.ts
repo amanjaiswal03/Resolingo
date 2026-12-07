@@ -1,6 +1,6 @@
 import {
-  conversationSkills, curriculumLevels, vocabularyCategoryLabels,
-  type CefrLevel, type ConversationSkill, type VocabularyCategory,
+  conversationSkills, curriculumLevels, grammarTopics, vocabularyCategoryLabels,
+  type CefrLevel, type ConversationSkill, type LanguageId, type VocabularyCategory,
 } from "@resolingo/shared";
 import { grammarGoals, type GrammarGoal } from "./goals";
 import { MASTERY_LEVELS, masteryLevel, progressForCard, type MasteryLevel, type ProgressByCard, type SkillCard, type Skills } from "./model";
@@ -200,4 +200,56 @@ export function levelJourney(level: CefrLevel, skills: Skills, progress: Progres
 /** Every level with its milestones, for the all-levels sheet. */
 export function allLevels(skills: Skills, progress: ProgressByCard) {
   return curriculumLevels.map((level) => ({ level, destination: levelDestinations[level], milestones: milestoneStrengths(level, skills, progress) }));
+}
+
+export type LevelRequirement = { id: "strength" | "grammar" | "checks" | "retained"; label: string; done: boolean; detail?: string };
+
+export type GrammarTopicStrength = { id: string; title: string; band: MasteryLevel; strength: number; examples: number };
+
+/**
+ * Every grammar topic the level's syllabus lists for this language, with how
+ * strong its taught examples are. A topic only counts once its examples reach
+ * Strong, which takes spaced reviews, not just a lesson.
+ */
+export function grammarCoverage(level: CefrLevel, language: LanguageId, skills: Skills, progress: ProgressByCard): GrammarTopicStrength[] {
+  const cards = new Map(skills.cards.map((card) => [card.id, card]));
+  const patterns = skills.grammar.flatMap((group) => group.patterns ?? []);
+  return grammarTopics(language, level).map((topic) => {
+    const ids = new Set(patterns.filter((pattern) => pattern.id === topic.id).flatMap((pattern) => pattern.cardIds ?? []));
+    const examples = [...ids].flatMap((id) => cards.get(id) ?? []);
+    const total = examples.reduce((sum, card) => sum + masteryLevel(progressForCard(card, progress)), 0);
+    const strength = examples.length ? total / (4 * examples.length) : 0;
+    return { id: topic.id, title: topic.title, examples: examples.length, strength, band: strengthBand(strength, examples.length > 0) };
+  });
+}
+
+/** What the official checks report for this level, from the German review path. */
+export type OfficialChecks = { demonstrated: number; total: number; retained: boolean; ready: boolean };
+
+/**
+ * Moving up asks for all of it: every grammar topic in the level's syllabus at Strong,
+ * every ability at Strong from spaced reviews, the
+ * level's listening and speaking checks (calibrated to the official curriculum)
+ * passed on your own, and something still remembered on a later day.
+ * Without official checks for a language, the app never suggests moving up.
+ */
+export function levelReadiness(journey: LevelJourney, grammar: readonly GrammarTopicStrength[], official: OfficialChecks | null) {
+  const strongGrammar = grammar.filter((topic) => topic.band >= 3).length;
+  const requirements: LevelRequirement[] = [{
+    id: "grammar", label: `Learn every ${journey.level} grammar topic and make it Strong`,
+    done: grammar.length > 0 && strongGrammar === grammar.length, detail: `${strongGrammar} of ${grammar.length}`,
+  }, {
+    id: "strength", label: `Bring all ${journey.total} abilities to Strong`, done: journey.strong === journey.total,
+    detail: `${journey.strong} of ${journey.total}`,
+  }];
+  if (official) {
+    requirements.push({
+      id: "checks", label: `Pass the ${journey.level} listening and speaking checks in reviews`,
+      done: official.demonstrated === official.total && official.total > 0, detail: `${official.demonstrated} of ${official.total}`,
+    }, {
+      id: "retained", label: "Show you still remember on a later day", done: official.retained,
+    });
+  }
+  const ready = Boolean(official && journey.nextLevel && official.ready && requirements.every((item) => item.done));
+  return { requirements, ready };
 }

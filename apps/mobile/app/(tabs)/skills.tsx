@@ -20,7 +20,7 @@ import {
 } from "@/skills/model";
 import { createSkillSession, SkillReviewContent, type SkillSession } from "@/skills/SkillReview";
 import { AudioGlyph } from "@/skills/AudioGlyph";
-import { AllLevels, CurriculumPath } from "@/skills/CurriculumPath";
+import { CurriculumPath, LevelProgress } from "@/skills/CurriculumPath";
 import { useExampleAudio } from "@/skills/use-example-audio";
 import { useSkillsLibrary } from "@/skills/use-skills-library";
 import { useTheme } from "@/theme/tokens";
@@ -176,9 +176,9 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage, level }: LanguagePa
         backdropColor={theme.background} onRequestClose={closeSheet}>
         {sheet?.kind === "levels" ? (
           <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-            <SheetHeader label="Your path" onClose={closeSheet} />
+            <SheetHeader label="Your progress" onClose={closeSheet} />
             <ScrollView contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
-              <AllLevels skills={skills} progress={marked} currentLevel={level} />
+              <LevelProgress skills={skills} progress={marked} currentLevel={level} path={hasPath ? curriculum : null} language={targetLanguage} />
             </ScrollView>
           </View>
         ) : sheet?.kind === "topic" ? (

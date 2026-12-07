@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { allLevels, levelJourney, milestoneStrengths, strengthBand } from "./level-journey";
+import { grammarTopics } from "@resolingo/shared";
+import { allLevels, grammarCoverage, levelMilestones, levelJourney, levelReadiness, milestoneStrengths, strengthBand } from "./level-journey";
 import { scheduleReview, type ProgressByCard, type ReviewProgress, type SkillCard, type Skills } from "./model";
 
 const DAY = 86_400_000;
@@ -91,5 +92,44 @@ describe("later levels", () => {
     const a1 = milestoneStrengths("A1", skill, progress).find((item) => item.id === "a1-introduce")!;
     const b1 = milestoneStrengths("B1", skill, progress).find((item) => item.id === "b1-story")!;
     expect(b1.strength).toBeLessThan(a1.strength);
+  });
+});
+
+describe("moving up", () => {
+  const topics = grammarTopics("de-DE", "A1");
+  const grammarSkills = (covered: number): Skills => {
+    const examples = topics.slice(0, covered).map((topic) => ({ topic, cards: cards(topic.id, 4) }));
+    const recipes = levelMilestones.A1;
+    const groupOf = (ids: readonly string[]) => [...new Set(ids)].map((id) => ({ id, title: id, cards: cards(id, 40) }));
+    const words = groupOf(recipes.flatMap((recipe) => recipe.words));
+    const grammar = groupOf(recipes.flatMap((recipe) => recipe.grammar));
+    const conversations = groupOf(recipes.flatMap((recipe) => recipe.conversation));
+    const taught = examples.flatMap((item) => item.cards);
+    grammar[0] = { ...grammar[0]!, cards: [...grammar[0]!.cards, ...taught],
+      patterns: examples.map(({ topic, cards: list }) => ({ id: topic.id, title: topic.title, cardIds: list.map((card) => card.id) })) } as typeof grammar[0];
+    return { wordGroups: words, grammar, conversations, phrases: [], cards: [...words, ...grammar, ...conversations].flatMap((group) => group.cards) };
+  };
+  const passedChecks = { demonstrated: 6, total: 6, retained: true, ready: true };
+
+  it("covers every grammar topic in the level syllabus", () => {
+    const skill = grammarSkills(3);
+    const coverage = grammarCoverage("A1", "de-DE", skill, all(skill, 3));
+    expect(coverage).toHaveLength(topics.length);
+    expect(coverage.filter((topic) => topic.band >= 3)).toHaveLength(3);
+    expect(coverage[5]).toMatchObject({ examples: 0, band: 0 });
+  });
+
+  it("waits for every grammar topic, every ability and the official checks", () => {
+    const partial = grammarSkills(topics.length - 1);
+    const journey = (skill: Skills, step: 1 | 2 | 3 | 4) => levelJourney("A1", skill, all(skill, step));
+    const readiness = (skill: Skills, step: 1 | 2 | 3 | 4, official: typeof passedChecks | null) =>
+      levelReadiness(journey(skill, step), grammarCoverage("A1", "de-DE", skill, all(skill, step)), official);
+    expect(readiness(partial, 4, passedChecks).ready).toBe(false);
+    const full = grammarSkills(topics.length);
+    expect(readiness(full, 2, passedChecks).ready).toBe(false);
+    expect(readiness(full, 4, { ...passedChecks, demonstrated: 5 }).ready).toBe(false);
+    expect(readiness(full, 4, { ...passedChecks, retained: false }).ready).toBe(false);
+    expect(readiness(full, 4, null).ready).toBe(false);
+    expect(readiness(full, 4, passedChecks).ready).toBe(true);
   });
 });
