@@ -25,3 +25,4 @@ export * from "./quotes.js";
 export * from "./lesson-of-the-day.js";
 export * from "./lesson-listening.js";
 export * from "./on-script.js";
+export * from "./lesson-order.js";
