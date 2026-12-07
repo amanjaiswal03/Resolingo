@@ -10,7 +10,7 @@ import { advanceLearningLevel, claimLevelInvitation } from "@/services/curriculu
 import { report } from "@/services/telemetry";
 import { useTheme } from "@/theme/tokens";
 import type { curriculumProgress } from "./curriculum-progress";
-import { allLevels, bandName, grammarCoverage, levelJourney, levelReadiness, skillKindLabels, strengthBand, type LevelStage, type MilestoneStrength } from "./level-journey";
+import { bandName, grammarCoverage, levelJourney, levelReadiness, skillKindLabels, strengthBand, type MilestoneStrength } from "./level-journey";
 import type { LanguagePair, ProgressByCard, Skills } from "./model";
 
 type Path = ReturnType<typeof curriculumProgress>;
@@ -103,7 +103,7 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
         <Body style={[styles.level, { color: theme.primary }]}>Level {journey.level}</Body>
         <Heading accessibilityRole="header" style={styles.headline}>{journey.destination.name}</Heading>
       </View>
-      <LevelLadder stages={journey.stages} />
+      <LevelBar level={journey.level} fraction={journey.fraction} />
       {ready && nextLevel ? (
         <>
           <Body style={styles.description}>You’re ready for {nextLevel}. Move up when you feel ready.</Body>
@@ -122,33 +122,16 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
   );
 }
 
-function LevelLadder({ stages }: { stages: LevelStage[] }) {
+function LevelBar({ level, fraction }: { level: CefrLevel; fraction: number }) {
   const theme = useTheme();
-  const current = stages.find((stage) => stage.status === "current");
-  const percent = Math.round((current?.fraction ?? 0) * 100);
+  const percent = Math.round(fraction * 100);
   return (
-    <View accessible accessibilityRole="progressbar"
-      accessibilityLabel={`Level path, A1 to C1. ${current?.level ?? ""} is ${percent}% of the way.`}
-      accessibilityValue={{ min: 0, max: 100, now: percent }} style={styles.ladder}>
-      {stages.map((stage) => {
-        const isCurrent = stage.status === "current";
-        return (
-          <View key={stage.level} style={[styles.stage, { flex: isCurrent ? 2.6 : 1 }]}>
-            <View style={[styles.track, { backgroundColor: theme.surfaceMuted }]}>
-              {stage.fraction > 0 ? (
-                <View style={[styles.fill, {
-                  width: `${Math.max(stage.fraction * 100, isCurrent ? 4 : 0)}%`,
-                  backgroundColor: stage.status === "past" ? theme.primary : theme.brand,
-                  opacity: stage.status === "past" ? 0.55 : 1,
-                }]} />
-              ) : null}
-            </View>
-            <Body style={[styles.stageLabel, isCurrent ? { color: theme.text, fontWeight: "800" } : { color: theme.textMuted }]}>
-              {stage.level}{isCurrent ? `  ${percent}%` : ""}
-            </Body>
-          </View>
-        );
-      })}
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={`${level} progress`}
+      accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }} style={styles.levelBar}>
+      <View style={[styles.track, { backgroundColor: theme.surfaceMuted }]}>
+        {fraction > 0 ? <View style={[styles.fill, { width: `${Math.max(percent, 3)}%`, backgroundColor: theme.brand }]} /> : null}
+      </View>
+      <Body style={styles.stageLabel}>{percent}% of {level}</Body>
     </View>
   );
 }
@@ -236,7 +219,6 @@ export function LevelProgress({ skills, progress, currentLevel, path, language }
 }) {
   const theme = useTheme();
   const journey = useMemo(() => levelJourney(currentLevel, skills, progress), [currentLevel, progress, skills]);
-  const levels = useMemo(() => allLevels(skills, progress).filter((group) => group.level !== currentLevel), [currentLevel, progress, skills]);
   const [open, setOpen] = useState<string | null>(null);
   const shown = open ?? journey.milestones.find((item) => item.upNext)?.id;
   const grammar = useMemo(() => grammarCoverage(currentLevel, language, skills, progress), [currentLevel, language, progress, skills]);
@@ -255,7 +237,7 @@ export function LevelProgress({ skills, progress, currentLevel, path, language }
           <View style={[styles.requirements, { borderColor: theme.border }]}>
             <View style={styles.goalHead}>
               <GoalGlyph color={readiness.ready ? theme.primary : theme.textMuted} filled={readiness.ready} />
-              <Body style={styles.requirementsTitle}>To move up to {journey.nextLevel}</Body>
+              <Body style={styles.requirementsTitle}>To move up a level</Body>
             </View>
             {readiness.requirements.map((item) => (
               <View key={item.id} accessible accessibilityLabel={`${item.label}. ${item.done ? "Done" : item.detail ?? "Not yet"}.`} style={styles.requirement}>
@@ -302,25 +284,6 @@ export function LevelProgress({ skills, progress, currentLevel, path, language }
           )) : null}
         </View>
       </View>
-      {levels.map((group) => (
-        <View key={group.level} style={styles.historyGroup}>
-          <Body style={[styles.level, { color: theme.primary }]}>Level {group.level}</Body>
-          <Heading accessibilityRole="header" style={styles.groupTitle}>{group.destination.name}</Heading>
-          <View style={styles.levelRows}>
-            {group.milestones.map((milestone) => (
-              <View key={milestone.id} accessible
-                accessibilityLabel={`${milestone.label}. ${bandName(milestone.band)}, ${Math.round(milestone.strength * 100)}%.`}
-                style={styles.levelRow}>
-                <View style={styles.milestoneHead}>
-                  <Body style={[styles.levelRowLabel, milestone.started ? null : { color: theme.textMuted }]}>{milestone.label}</Body>
-                  <Body style={[styles.band, { color: milestone.band >= 3 ? theme.primary : theme.textMuted }]}>{bandName(milestone.band)}</Body>
-                </View>
-                <StrengthMeter strength={milestone.strength} range={milestone.range} height={6} />
-              </View>
-            ))}
-          </View>
-        </View>
-      ))}
     </View>
   );
 }
@@ -333,11 +296,10 @@ const styles = StyleSheet.create({
   headline: { fontSize: 24, lineHeight: 30, letterSpacing: -0.3 },
   description: { fontSize: 15, lineHeight: 21 },
   small: { fontSize: 13, lineHeight: 19 },
-  ladder: { flexDirection: "row", gap: 4 },
-  stage: { gap: 6 },
-  track: { height: 8, borderRadius: 4, overflow: "hidden" },
-  fill: { height: "100%", borderRadius: 4 },
-  stageLabel: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  levelBar: { gap: 6 },
+  track: { height: 10, borderRadius: 5, overflow: "hidden" },
+  fill: { height: "100%", borderRadius: 5 },
+  stageLabel: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
   milestones: { gap: 2, marginHorizontal: -10 },
   milestone: { paddingHorizontal: 10, paddingVertical: 10, borderRadius: 16, gap: 6 },
   milestoneHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 10 },

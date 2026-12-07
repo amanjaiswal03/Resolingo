@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { grammarTopics } from "@resolingo/shared";
-import { allLevels, grammarCoverage, levelMilestones, levelJourney, levelReadiness, milestoneStrengths, strengthBand } from "./level-journey";
+import { grammarCoverage, levelMilestones, levelJourney, levelReadiness, milestoneStrengths, strengthBand } from "./level-journey";
 import { scheduleReview, type ProgressByCard, type ReviewProgress, type SkillCard, type Skills } from "./model";
 
 const DAY = 86_400_000;
@@ -67,12 +67,11 @@ describe("milestone strength", () => {
       .toBe("Strengthen grammar: describe people and things");
   });
 
-  it("shares skills between milestones and levels", () => {
+  it("shares skills between milestones", () => {
     const skill = skills({ people: 12, accusative: 8 });
-    const levels = allLevels(skill, all(skill, 2));
-    expect(levels.map((level) => level.level)).toEqual(["A1", "A2", "B1", "B2", "C1"]);
-    expect(levels[0]!.milestones.find((item) => item.id === "a1-introduce")!.started).toBe(true);
-    expect(levels[1]!.milestones.find((item) => item.id === "a2-needs")!.started).toBe(true);
+    const a1 = milestoneStrengths("A1", skill, all(skill, 2));
+    expect(a1.find((item) => item.id === "a1-introduce")!.started).toBe(true);
+    expect(a1.find((item) => item.id === "a1-order")!.started).toBe(true);
   });
 
   it("uses the skill strength steps", () => {
@@ -80,9 +79,6 @@ describe("milestone strength", () => {
       .toEqual([0, 1, 2, 3, 4]);
   });
 
-  it("marks earlier levels as behind you", () => {
-    expect(levelJourney("B1", skills(), {}).stages.map((stage) => stage.status)).toEqual(["past", "past", "current", "future", "future"]);
-  });
 });
 
 describe("later levels", () => {

@@ -159,13 +159,10 @@ export function milestoneStrengths(level: CefrLevel, skills: Skills, progress: P
   });
 }
 
-export type LevelStage = { level: CefrLevel; status: "past" | "current" | "future"; fraction: number };
-
 export type LevelJourney = {
   level: CefrLevel;
   destination: { name: string; summary: string };
   nextLevel?: CefrLevel;
-  stages: LevelStage[];
   milestones: MilestoneStrength[];
   /** Milestones at Strong or better. */
   strong: number;
@@ -184,22 +181,12 @@ export function levelJourney(level: CefrLevel, skills: Skills, progress: Progres
   const total = milestones.length;
   const fraction = total ? milestones.reduce((sum, item) => sum + item.strength, 0) / total : 0;
   const index = curriculumLevels.indexOf(level);
-  const stages = curriculumLevels.map((stage, position): LevelStage => ({
-    level: stage,
-    status: position < index ? "past" : position === index ? "current" : "future",
-    fraction: position < index ? 1 : position === index ? fraction : 0,
-  }));
   const nextLevel: CefrLevel | undefined = curriculumLevels[index + 1];
   const strong = milestones.filter((item) => item.band >= 3).length;
   const goal = nextLevel
     ? `Bring all ${total} to Strong to be ready for ${nextLevel}: ${levelDestinations[nextLevel].name.toLowerCase()}.`
     : `Bring all ${total} to Strong to complete the path.`;
-  return { level, destination: levelDestinations[level], ...(nextLevel ? { nextLevel } : {}), stages, milestones, strong, total, fraction, goal };
-}
-
-/** Every level with its milestones, for the all-levels sheet. */
-export function allLevels(skills: Skills, progress: ProgressByCard) {
-  return curriculumLevels.map((level) => ({ level, destination: levelDestinations[level], milestones: milestoneStrengths(level, skills, progress) }));
+  return { level, destination: levelDestinations[level], ...(nextLevel ? { nextLevel } : {}), milestones, strong, total, fraction, goal };
 }
 
 export type LevelRequirement = { id: "strength" | "grammar" | "checks" | "retained"; label: string; done: boolean; detail?: string };
