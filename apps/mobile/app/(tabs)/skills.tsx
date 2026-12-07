@@ -20,8 +20,7 @@ import {
 } from "@/skills/model";
 import { createSkillSession, SkillReviewContent, type SkillSession } from "@/skills/SkillReview";
 import { AudioGlyph } from "@/skills/AudioGlyph";
-import { CurriculumPath, MilestoneHistory } from "@/skills/CurriculumPath";
-import type { CurriculumMilestone } from "@/skills/curriculum-progress";
+import { CurriculumPath, LevelProgress } from "@/skills/CurriculumPath";
 import { useExampleAudio } from "@/skills/use-example-audio";
 import { useSkillsLibrary } from "@/skills/use-skills-library";
 import { useTheme } from "@/theme/tokens";
@@ -37,7 +36,7 @@ type SkillView = (typeof views)[number]["id"];
 type OpenSkill = { group: SkillGroup; kind: SkillView };
 type LibrarySheet = { kind: "library"; view: SkillView } | { kind: "topic"; topic: OpenSkill };
 type SkillsSheet = LibrarySheet | { kind: "review"; session: SkillSession; from?: LibrarySheet }
-  | { kind: "milestones"; milestones: CurriculumMilestone[] };
+  | { kind: "levels" };
 const shownViews = views.filter((item) => HOW_WOULD_YOU_SAY_ENABLED || item.id !== "phrases");
 const libraryTitles: Record<SkillView, string> = { words: "Words", grammar: "Grammar", conversation: "Conversation", phrases: "Saved phrases" };
 
@@ -124,17 +123,14 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage, level }: LanguagePa
       <View style={styles.header}>
         <Title accessibilityRole="header">Skills</Title>
         <Body muted style={styles.languageLabel}>
-          {languageFlag(targetLanguage)}  {languageById[targetLanguage].label}{hasPath ? "" : ` · Level ${level}`}
+          {languageFlag(targetLanguage)}  {languageById[targetLanguage].label}
         </Body>
       </View>
 
-      {hasPath ? (
-        <CurriculumPath uid={uid} pair={pair} currentLevel={level} path={progress || curriculum?.listeningPractice ? curriculum : null}
-          unavailable={Boolean(error.curriculum || error.reviews)} canInvite={!sheetVisible}
-          onOpenMilestones={() => {
-            if (curriculum?.milestones?.length) showSheet({ kind: "milestones", milestones: curriculum.milestones });
-          }} />
-      ) : null}
+      <CurriculumPath uid={uid} pair={pair} currentLevel={level} path={hasPath ? curriculum : null}
+        skills={progress && !loadingHistory && !historyUnavailable ? skills : null} progress={marked}
+        unavailable={Boolean(historyUnavailable || error.reviews)} canInvite={!sheetVisible}
+        onOpenLevels={() => showSheet({ kind: "levels" })} />
 
       <Card style={styles.reviewCard}>
         <Heading accessibilityRole="header" style={styles.cardHeading}>Review</Heading>
@@ -178,11 +174,11 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage, level }: LanguagePa
 
       <Modal visible={sheetVisible} animationType="slide" presentationStyle="pageSheet"
         backdropColor={theme.background} onRequestClose={closeSheet}>
-        {sheet?.kind === "milestones" ? (
+        {sheet?.kind === "levels" ? (
           <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-            <SheetHeader label="Milestone history" onClose={closeSheet} />
+            <SheetHeader label="Your progress" onClose={closeSheet} />
             <ScrollView contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
-              <MilestoneHistory milestones={sheet.milestones} />
+              <LevelProgress skills={skills} progress={marked} currentLevel={level} path={hasPath ? curriculum : null} language={targetLanguage} />
             </ScrollView>
           </View>
         ) : sheet?.kind === "topic" ? (

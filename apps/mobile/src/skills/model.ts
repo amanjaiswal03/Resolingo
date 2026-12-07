@@ -43,7 +43,8 @@ export type SkillCard = {
 export type SkillGroup = {
   id: string;
   title: string;
-  patterns?: { id: string; title: string; description?: string }[];
+  /** Grammar rules in this group, with the example cards each rule's lessons taught. */
+  patterns?: { id: string; title: string; description?: string; cardIds?: string[] }[];
   cards: SkillCard[];
   reviewCards?: SkillCard[];
 };
@@ -278,9 +279,11 @@ export function buildSkills(lessons: readonly Lesson[], saved: readonly Phrase[]
       const description = explanation ? lessonDisplayText(explanation).trim() : rule?.insight ?? rule?.focus;
       group.patterns?.push({ id: patternId, title: rule?.title ?? topic, ...(description ? { description } : {}) });
     }
+    const pattern = group.patterns?.find(({ id }) => id === patternId);
     for (const card of examples) {
       merge(card, lesson.id);
       claim(card, group, 2);
+      if (pattern && !pattern.cardIds?.includes(card.id)) pattern.cardIds = [...(pattern.cardIds ?? []), card.id];
     }
   }
 
