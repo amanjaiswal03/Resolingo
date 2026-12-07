@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Pressable, StyleSheet, View } from "react-native";
 import { useIsFocused } from "expo-router";
-import type { CefrLevel } from "@resolingo/shared";
+import { germanAbilities, type CefrLevel } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
+import { ProgressRing } from "@/components/ProgressRing";
 import { Body, Heading } from "@/components/Typography";
 import { usePlayback } from "@/playback/PlaybackProvider";
 import { advanceLearningLevel, claimLevelInvitation } from "@/services/curriculum-level";
 import { report } from "@/services/telemetry";
 import { useTheme } from "@/theme/tokens";
 import type { CurriculumMilestone, curriculumProgress } from "./curriculum-progress";
+import { levelJourney, milestonesByLevel, stepLabels, type JourneyAbility, type LevelStage } from "./level-journey";
 import type { LanguagePair } from "./model";
 
 type Path = ReturnType<typeof curriculumProgress>;
@@ -81,36 +83,178 @@ export function CurriculumPath({ uid, pair, currentLevel, path, unavailable, can
     return () => { active = false; };
   }, [appActive, canInvite, currentLevel, expanded, focused, nativeLanguage, nextLevel, playbackState, ready, startLevel, uid, upgrading]);
 
-  const summary = milestonePath ? milestoneSummary(milestonePath, currentLevel) : null;
-  const currentCount = milestonePath?.currentMilestones.length ?? 0;
+  const journey = milestonePath ? levelJourney(milestonePath, currentLevel) : null;
   const historyCount = milestonePath?.milestones.length ?? 0;
-  const hasHistory = historyCount > (summary?.earned ? 1 : 0);
+
+  if (!journey) return (
+    <Card>
+      <Body style={styles.description}>{unavailable ? "Level progress is temporarily unavailable." : "Loading your progress…"}</Body>
+    </Card>
+  );
 
   return (
-    <Card style={[styles.path, { backgroundColor: theme.primaryTint }]}>
-      <Body style={[styles.level, { color: theme.primary }]}>
-        Level {currentLevel}{summary?.earned ? "  ·  Latest milestone" : summary?.listening ? "  ·  Listening practice" : ""}
-      </Body>
-      {summary ? (
-        <>
-          <Heading accessibilityRole="header" style={styles.headline}>{summary.title}</Heading>
-          {summary.listening ? <ListeningPractice progress={summary.listening} /> : null}
-          {summary.body ? <Body style={styles.description}>{summary.body}</Body> : null}
-          {ready && nextLevel ? <Button label={`Move to ${nextLevel}`} variant="secondary" loading={upgrading}
-            onPress={() => void startLevel(nextLevel)} /> : null}
-          {currentCount > 0 || hasHistory ? (
-            <View style={[styles.footer, { borderColor: theme.border }]}>
-              {currentCount > 0 ? <Body muted style={styles.small}>{currentCount} {currentCount === 1 ? "milestone" : "milestones"} reached</Body> : null}
-              {hasHistory ? (
-                <Pressable accessibilityRole="button" onPress={onOpenMilestones} style={styles.historyLink}>
-                  <Body style={[styles.link, { color: theme.primary }]}>Milestone history</Body>
-                </Pressable>
+    <Card style={styles.path}>
+      <View style={styles.intro}>
+        <View style={styles.introRow}>
+          <Body style={[styles.level, { color: theme.primary }]}>Level {journey.level}</Body>
+          <Body muted style={styles.small}>{journey.unlocked} of {journey.total} unlocked</Body>
+        </View>
+        <Heading accessibilityRole="header" style={styles.headline}>{journey.destination.name}</Heading>
+        <Body muted style={styles.description}>{journey.destination.summary}</Body>
+      </View>
+
+      <LevelLadder stages={journey.stages} />
+
+      <View style={styles.abilities}>
+        {journey.abilities.map((ability) => <AbilityRow key={ability.id} ability={ability} />)}
+      </View>
+
+      <View style={[styles.goal, { borderColor: theme.border }]}>
+        <GoalGlyph color={journey.goal.kind === "ready" || journey.goal.kind === "top" ? theme.primary : theme.textMuted}
+          filled={journey.goal.kind === "ready"} />
+        <Body style={[styles.goalText, journey.goal.kind === "ready" ? { fontWeight: "700" } : { color: theme.textMuted }]}>
+          {journey.goal.text}
+        </Body>
+      </View>
+      {ready && nextLevel ? <Button label={`Move to ${nextLevel}`} loading={upgrading}
+        onPress={() => void startLevel(nextLevel)} /> : null}
+      {historyCount > 0 ? (
+        <Pressable accessibilityRole="button" onPress={onOpenMilestones} style={styles.historyLink}>
+          <Body style={[styles.link, { color: theme.primary }]}>Everything you’ve unlocked</Body>
+        </Pressable>
+      ) : null}
+    </Card>
+  );
+}
+
+function LevelLadder({ stages }: { stages: LevelStage[] }) {
+  const theme = useTheme();
+  const current = stages.find((stage) => stage.status === "current");
+  const percent = Math.round((current?.fraction ?? 0) * 100);
+  return (
+    <View accessible accessibilityRole="progressbar"
+      accessibilityLabel={`Level path, A1 to C1. ${current?.level ?? ""} is ${percent}% complete.`}
+      accessibilityValue={{ min: 0, max: 100, now: percent }} style={styles.ladder}>
+      {stages.map((stage) => {
+        const isCurrent = stage.status === "current";
+        return (
+          <View key={stage.level} style={[styles.stage, { flex: isCurrent ? 2.6 : 1 }]}>
+            <View style={[styles.track, { backgroundColor: theme.surfaceMuted }]}>
+              {stage.fraction > 0 ? (
+                <View style={[styles.fill, {
+                  width: `${Math.max(stage.fraction * 100, isCurrent ? 6 : 0)}%`,
+                  backgroundColor: stage.status === "past" ? theme.primary : theme.brand,
+                  opacity: stage.status === "past" ? 0.55 : 1,
+                }]} />
               ) : null}
             </View>
-          ) : null}
-        </>
-      ) : <Body style={styles.description}>{unavailable ? "Level progress is temporarily unavailable." : "Loading your progress…"}</Body>}
-    </Card>
+            <Body style={[styles.stageLabel, isCurrent ? { color: theme.text, fontWeight: "800" } : { color: theme.textMuted }]}>
+              {stage.level}{isCurrent ? `  ${percent}%` : ""}
+            </Body>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function AbilityRow({ ability }: { ability: JourneyAbility }) {
+  const theme = useTheme();
+  const done = ability.state === "done";
+  return (
+    <View accessible accessibilityLabel={`${ability.label}. ${ability.hint}.${ability.upNext ? " Up next." : ""}`}
+      style={[styles.ability, ability.upNext ? { backgroundColor: theme.primaryTint } : null]}>
+      <AbilityGlyph ability={ability} />
+      <View style={styles.abilityText}>
+        {ability.upNext ? <Body style={[styles.upNext, { color: theme.primary }]}>Up next</Body> : null}
+        <Body style={[styles.abilityLabel, done ? null : ability.state === "new" ? { color: theme.textMuted } : null]}>
+          {ability.label}
+        </Body>
+        <Body muted style={styles.hint}>{ability.hint}</Body>
+        {ability.upNext ? (
+          <View style={styles.steps}>
+            {ability.steps.map((step) => (
+              <View key={step.kind} style={[styles.step, {
+                borderColor: step.done ? theme.brand : theme.border,
+                backgroundColor: step.done ? theme.brand : "transparent",
+              }]}>
+                {step.done ? <CheckMark color={theme.navy} size={9} /> : null}
+                <Body style={[styles.stepLabel, { color: step.done ? theme.navy : theme.textMuted }]}>{stepLabels[step.kind]}</Body>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function AbilityGlyph({ ability }: { ability: JourneyAbility }) {
+  const theme = useTheme();
+  if (ability.state === "done") return (
+    <View style={[styles.glyph, { backgroundColor: theme.brand, borderRadius: GLYPH / 2 }]}>
+      <CheckMark color={theme.navy} size={12} />
+    </View>
+  );
+  return (
+    <View style={styles.glyph}>
+      <ProgressRing size={GLYPH} stroke={2.5} progress={ability.fraction} color={theme.brand} track={theme.border} />
+    </View>
+  );
+}
+
+function CheckMark({ color, size }: { color: string; size: number }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={{ width: size, height: size * 0.55, borderLeftWidth: 2.2, borderBottomWidth: 2.2, borderColor: color,
+        transform: [{ translateY: -size * 0.12 }, { rotate: "-45deg" }] }} />
+  );
+}
+
+/** A small pennant on a pole: the next level you're building toward. */
+function GoalGlyph({ color, filled }: { color: string; filled: boolean }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.goalGlyph}>
+      <View style={[styles.pole, { backgroundColor: color }]} />
+      <View style={[styles.pennant, { borderColor: color, backgroundColor: filled ? color : "transparent" }]} />
+    </View>
+  );
+}
+
+export function MilestoneHistory({ milestones = [] }: { milestones?: readonly CurriculumMilestone[] }) {
+  const theme = useTheme();
+  const groups = milestonesByLevel(milestones);
+  if (!groups.length) return <Body muted>What you can do will appear here after a review.</Body>;
+  return (
+    <View style={styles.history}>
+      {groups.map((group) => (
+        <View key={group.level} style={styles.historyGroup}>
+          <View style={styles.introRow}>
+            <Body style={[styles.level, { color: theme.primary }]}>Level {group.level}</Body>
+            <Body muted style={styles.small}>{group.milestones.length} of {germanAbilities[group.level].length} unlocked</Body>
+          </View>
+          <Heading accessibilityRole="header" style={styles.groupTitle}>{group.destination.name}</Heading>
+          <View style={styles.timeline}>
+            {group.milestones.map((milestone, index) => (
+              <View key={milestone.id} style={styles.timelineRow}>
+                <View style={styles.rail}>
+                  <View style={[styles.dot, { backgroundColor: theme.brand }]}>
+                    <CheckMark color={theme.navy} size={8} />
+                  </View>
+                  {index < group.milestones.length - 1 ? <View style={[styles.railLine, { backgroundColor: theme.border }]} /> : null}
+                </View>
+                <View style={styles.timelineText}>
+                  <Body style={styles.abilityLabel}>You can {lowercaseStart(milestone.label)}</Body>
+                  <Body muted style={styles.hint}>
+                    {new Date(milestone.reachedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}
+                  </Body>
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -118,103 +262,45 @@ function lowercaseStart(label: string) {
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
-type ListeningProgress = { fraction: number; finished: boolean };
-
-function ListeningPractice({ progress }: { progress: ListeningProgress }) {
-  const theme = useTheme();
-  if (progress.finished) return <Body style={styles.level}>Practised in a lesson</Body>;
-  const percent = Math.max(1, Math.min(99, Math.round(progress.fraction * 100)));
-  const label = `${percent}% listened`;
-  return (
-    <View accessible accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: percent, text: label }} style={styles.listeningProgress}>
-      <Body style={styles.level}>{label}</Body>
-      <View style={[styles.progressTrack, { backgroundColor: theme.surface }]}>
-        <View style={[styles.progressFill, { width: `${percent}%`, backgroundColor: theme.primary }]} />
-      </View>
-    </View>
-  );
-}
-
-function milestoneSummary(path: Path, level: CefrLevel): { title: string; body?: string; earned?: boolean; listening?: ListeningProgress } {
-  if (path.ready && path.nextLevel) return {
-    title: `You’re ready for ${path.nextLevel}`,
-    body: `You’ve used what you learned at ${level} in different situations. Move up when you feel ready.`,
-  };
-  if (path.currentMilestones.length === path.abilities.length) return path.retained ? {
-    title: `You’ve reached your ${level} milestones`,
-    body: "An occasional review will help keep what you learned fresh.",
-  } : {
-    title: "Give it time to stick",
-    body: path.checks.length > 0 ? "Try another review to check what you still remember."
-      : "Come back for a later review and see what you remember in a different situation.",
-  };
-  const latest = path.currentMilestones[0];
-  const practice = path.listeningPractice;
-  if (practice && (!latest || practice.listening.updatedAt >= latest.reachedAt)) return {
-    title: practice.label,
-    listening: practice.listening,
-    body: path.nextMilestone === practice.label ? "Try this in a short review when you’re ready."
-      : practice.listening.finished ? "Keep practising this in future reviews."
-      : "Keep listening to build toward this milestone.",
-  };
-  if (latest) return {
-    title: `You can ${lowercaseStart(latest.label)}`,
-    ...(path.nextMilestone ? { body: `In your next review, practise how to ${lowercaseStart(path.nextMilestone)}.` } : {}),
-    earned: true,
-  };
-  if (path.nextMilestone) return {
-    title: path.nextMilestone,
-    body: "Try this in your next review as you work toward your first milestone.",
-  };
-  if (path.abilities.some((ability) => ability.practised)) return {
-    title: "You’re building your first milestone",
-    body: "Each review gives you a chance to use what you’ve learned on your own.",
-  };
-  return {
-    title: "Your first milestone",
-    body: "After a lesson, try a short review. Your first milestone will show what you can do in German.",
-  };
-}
-
-export function MilestoneHistory({ milestones = [] }: { milestones?: readonly CurriculumMilestone[] }) {
-  const theme = useTheme();
-  const [index, setIndex] = useState(0);
-  const position = Math.min(index, milestones.length - 1);
-  const milestone = milestones[position];
-  if (!milestone) return <Body muted>Your milestones will appear here after a review.</Body>;
-  return (
-    <View style={styles.history}>
-      <Card style={{ backgroundColor: theme.primaryTint }}>
-        <Body style={[styles.level, { color: theme.primary }]}>Level {milestone.level}</Body>
-        <Heading accessibilityRole="header" style={styles.headline}>You can {lowercaseStart(milestone.label)}</Heading>
-        <Body muted style={styles.small}>
-          Reached {new Date(milestone.reachedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}
-        </Body>
-      </Card>
-      {milestones.length > 1 ? (
-        <View style={styles.historyNavigation}>
-          <Button label="Older" accessibilityLabel="Older milestone" variant="secondary" disabled={position >= milestones.length - 1}
-            onPress={() => setIndex(position + 1)} />
-          <Button label="Newer" accessibilityLabel="Newer milestone" variant="secondary" disabled={position <= 0}
-            onPress={() => setIndex(position - 1)} />
-        </View>
-      ) : null}
-    </View>
-  );
-}
+const GLYPH = 26;
 
 const styles = StyleSheet.create({
-  path: { gap: 8 },
+  path: { gap: 16 },
+  intro: { gap: 2 },
+  introRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 8 },
   level: { fontSize: 13, lineHeight: 19, fontWeight: "700" },
   headline: { fontSize: 24, lineHeight: 30, letterSpacing: -0.3 },
-  description: { fontSize: 15, lineHeight: 22 },
-  listeningProgress: { gap: 5 },
-  progressTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
-  progressFill: { height: "100%", borderRadius: 3 },
+  description: { fontSize: 15, lineHeight: 21 },
   small: { fontSize: 13, lineHeight: 19 },
-  footer: { flexDirection: "row", flexWrap: "wrap", columnGap: 10, alignItems: "center", justifyContent: "space-between", borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8, marginTop: 4 },
-  historyLink: { minHeight: 44, justifyContent: "center", marginVertical: -8 },
+  ladder: { flexDirection: "row", gap: 4 },
+  stage: { gap: 6 },
+  track: { height: 8, borderRadius: 4, overflow: "hidden" },
+  fill: { height: "100%", borderRadius: 4 },
+  stageLabel: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  abilities: { gap: 2, marginHorizontal: -10 },
+  ability: { flexDirection: "row", gap: 12, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 16 },
+  glyph: { width: GLYPH, height: GLYPH, alignItems: "center", justifyContent: "center", marginTop: 1 },
+  abilityText: { flex: 1, gap: 1 },
+  upNext: { fontSize: 12, lineHeight: 16, fontWeight: "700" },
+  abilityLabel: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
+  hint: { fontSize: 13, lineHeight: 18 },
+  steps: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
+  step: { flexDirection: "row", alignItems: "center", gap: 5, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  stepLabel: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  goal: { flexDirection: "row", gap: 12, alignItems: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 14 },
+  goalGlyph: { width: GLYPH, height: 20, alignItems: "center", flexDirection: "row", justifyContent: "center" },
+  pole: { width: 2, height: 18, borderRadius: 1 },
+  pennant: { width: 11, height: 8, borderWidth: 1.6, borderLeftWidth: 0, borderTopRightRadius: 2, borderBottomRightRadius: 2, alignSelf: "flex-start", marginTop: 1 },
+  goalText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  historyLink: { minHeight: 44, justifyContent: "center", marginVertical: -10 },
   link: { fontSize: 14, lineHeight: 20, fontWeight: "700" },
-  history: { gap: 16 },
-  historyNavigation: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 8 },
+  history: { gap: 28 },
+  historyGroup: { gap: 2 },
+  groupTitle: { fontSize: 20, lineHeight: 26, marginBottom: 12 },
+  timeline: { gap: 0 },
+  timelineRow: { flexDirection: "row", gap: 12 },
+  rail: { width: 20, alignItems: "center" },
+  dot: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", marginTop: 1 },
+  railLine: { width: 2, flex: 1, marginVertical: 3, borderRadius: 1 },
+  timelineText: { flex: 1, paddingBottom: 18, gap: 1 },
 });

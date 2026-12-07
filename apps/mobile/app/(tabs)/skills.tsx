@@ -180,7 +180,7 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage, level }: LanguagePa
         backdropColor={theme.background} onRequestClose={closeSheet}>
         {sheet?.kind === "milestones" ? (
           <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-            <SheetHeader label="Milestone history" onClose={closeSheet} />
+            <SheetHeader label="What you can do" onClose={closeSheet} />
             <ScrollView contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
               <MilestoneHistory milestones={sheet.milestones} />
             </ScrollView>
