@@ -1,73 +1,95 @@
-import { curriculumCheckId, germanListening } from "@resolingo/shared";
 import { describe, expect, it } from "vitest";
-import type { CurriculumLesson } from "@/services/lessons";
-import { curriculumProgress } from "./curriculum-progress";
-import { levelJourney, milestonesByLevel } from "./level-journey";
-import { scheduleReview } from "./model";
+import { allLevels, levelJourney, milestoneStrengths, strengthBand } from "./level-journey";
+import { scheduleReview, type ProgressByCard, type ReviewProgress, type SkillCard, type Skills } from "./model";
 
-const pair = { nativeLanguage: "en-US", targetLanguage: "de-DE" } as const;
 const DAY = 86_400_000;
-const now = 30 * DAY;
-const id = (goalId: string, kind: "listen" | "transfer") => curriculumCheckId(goalId, pair.nativeLanguage, pair.targetLanguage, kind);
-const passed = (daysAgo: number, context = "review") => ({
-  ...scheduleReview(undefined, { attemptId: "a", now: now - daysAgo * DAY, mode: "recall", rating: "got-it" }),
-  curriculumEvidence: { firstPassedAt: now - daysAgo * DAY, context },
+const now = 60 * DAY;
+const cards = (prefix: string, count: number): SkillCard[] =>
+  Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, target: `${prefix} ${index}`, meaning: `${prefix} ${index}` }));
+const skills = (parts: Partial<{ food: number; accusative: number; modals: number; order: number; people: number }> = {}): Skills => {
+  const food = cards("food", parts.food ?? 0);
+  const agreement = cards("agreement", parts.accusative ?? 0);
+  const modals = cards("modals", parts.modals ?? 0);
+  const order = cards("order", parts.order ?? 0);
+  const people = cards("people", parts.people ?? 0);
+  return {
+    wordGroups: [{ id: "food", title: "Food and drink", cards: food }, { id: "people", title: "People and relationships", cards: people }]
+      .filter((group) => group.cards.length),
+    grammar: [{ id: "agreement", title: "Describe people and things", cards: agreement }, { id: "modals", title: "Talk about wants", cards: modals }]
+      .filter((group) => group.cards.length),
+    conversations: order.length ? [{ id: "order-food", title: "Order food and drinks", cards: order }] : [],
+    phrases: [],
+    cards: [...food, ...agreement, ...modals, ...order, ...people],
+  };
+};
+
+/** A review history that lands on a given strength step: 1 Learning, 2 Familiar, 3 Strong, 4 Mastered. */
+function atLevel(step: 1 | 2 | 3 | 4): ReviewProgress {
+  const interval = [0, 1, 3, 6, 24][step]!;
+  const base = scheduleReview(undefined, { attemptId: "a", now, mode: "recall", rating: step === 1 ? "almost" : "got-it" });
+  return { ...base, intervalDays: interval };
+}
+const all = (skill: Skills, step: 1 | 2 | 3 | 4): ProgressByCard => Object.fromEntries(skill.cards.map((card) => [card.id, atLevel(step)]));
+
+describe("milestone strength", () => {
+  it("starts every milestone at Not started", () => {
+    const journey = levelJourney("A1", skills(), {});
+    expect(journey.milestones.every((item) => item.band === 0 && !item.started)).toBe(true);
+    expect(journey.fraction).toBe(0);
+    expect(journey.milestones[0]).toMatchObject({ upNext: true, hint: "Grows from lessons on meet people and make small talk" });
+    expect(journey.goal).toBe("Bring all 6 to Strong to be ready for A2: everyday errands.");
+  });
+
+  it("builds one milestone from words, grammar and conversation across many lessons", () => {
+    const skill = skills({ food: 12, accusative: 4, modals: 4, order: 8 });
+    const order = milestoneStrengths("A1", skill, all(skill, 3)).find((item) => item.id === "a1-order")!;
+    expect(order.parts.map((part) => [part.kind, part.items])).toEqual([["words", 12], ["grammar", 8], ["conversation", 8]]);
+    expect(order.strength).toBeCloseTo(0.75);
+    expect(order.band).toBe(3);
+  });
+
+  it("keeps a few strong items from filling a milestone, so breadth counts", () => {
+    const skill = skills({ food: 2, accusative: 1, order: 1 });
+    const order = milestoneStrengths("A1", skill, all(skill, 4)).find((item) => item.id === "a1-order")!;
+    expect(order.strength).toBeLessThan(0.25);
+    expect(order.band).toBe(1);
+    expect(order.range[0]).toBeLessThan(order.range[1]);
+  });
+
+  it("says which part is missing or weakest", () => {
+    const words = skills({ food: 6 });
+    expect(milestoneStrengths("A1", words, all(words, 2)).find((item) => item.id === "a1-order")!.hint)
+      .toBe("Needs grammar: describe people and things");
+    const mixed = skills({ food: 12, accusative: 8, order: 8 });
+    const progress = { ...all(mixed, 3), ...Object.fromEntries(mixed.grammar[0]!.cards.map((card) => [card.id, atLevel(1)])) };
+    expect(milestoneStrengths("A1", mixed, progress).find((item) => item.id === "a1-order")!.hint)
+      .toBe("Strengthen grammar: describe people and things");
+  });
+
+  it("shares skills between milestones and levels", () => {
+    const skill = skills({ people: 12, accusative: 8 });
+    const levels = allLevels(skill, all(skill, 2));
+    expect(levels.map((level) => level.level)).toEqual(["A1", "A2", "B1", "B2", "C1"]);
+    expect(levels[0]!.milestones.find((item) => item.id === "a1-introduce")!.started).toBe(true);
+    expect(levels[1]!.milestones.find((item) => item.id === "a2-needs")!.started).toBe(true);
+  });
+
+  it("uses the skill strength steps", () => {
+    expect([strengthBand(0, false), strengthBand(0.05, true), strengthBand(0.5, true), strengthBand(0.8, true), strengthBand(1, true)])
+      .toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it("marks earlier levels as behind you", () => {
+    expect(levelJourney("B1", skills(), {}).stages.map((stage) => stage.status)).toEqual(["past", "past", "current", "future", "future"]);
+  });
 });
 
-function lesson(goalId: string): CurriculumLesson {
-  const listening = germanListening[goalId]?.map((task, index) => ({ ...task, audioPath: `clip-${index}.wav` }));
-  return {
-    id: goalId, goalId, type: "conversation", completed: true, createdAt: "2026-01-01", updatedAt: "2026-01-01",
-    curriculumReview: { prompt: "Respond.", translation: "Answer.", ...(listening ? { listening } : {}) },
-  };
-}
-
-describe("level journey", () => {
-  it("starts with every A1 ability locked and points at a first lesson", () => {
-    const journey = levelJourney(curriculumProgress("A1", pair, [], {}, now), "A1");
-    expect(journey.unlocked).toBe(0);
-    expect(journey.total).toBe(6);
-    expect(journey.fraction).toBe(0);
-    expect(journey.stages.map((stage) => stage.status)).toEqual(["current", "future", "future", "future", "future"]);
-    expect(journey.abilities[0]).toMatchObject({ state: "new", upNext: true, hint: "Starts with a lesson like “Say where you’re from”" });
-    expect(journey.goal).toMatchObject({ kind: "build", text: "Unlock all 6 to reach A2: everyday errands." });
-  });
-
-  it("moves the bar with each lesson and check, and names the next step", () => {
-    const progress = { [id("de-a1-price", "listen")]: passed(2) };
-    const journey = levelJourney(curriculumProgress("A1", pair, [lesson("de-a1-price")], progress, now), "A1");
-    const requests = journey.abilities.find((ability) => ability.id === "requests")!;
-    expect(requests.steps).toEqual([
-      { kind: "lesson", done: true }, { kind: "listen", done: true }, { kind: "transfer", done: false },
-    ]);
-    expect(requests.hint).toBe("Next: say it yourself in a review");
-    expect(requests.upNext).toBe(true);
-    expect(journey.fraction).toBeGreaterThan(0);
-    expect(journey.unlocked).toBe(0);
-  });
-
-  it("counts an ability once its checks pass and shows when it was reached", () => {
-    const progress = { [id("de-a1-introduce", "transfer")]: passed(3) };
-    const journey = levelJourney(curriculumProgress("A1", pair, [], progress, now), "A1");
-    expect(journey.unlocked).toBe(1);
-    expect(journey.abilities[0]).toMatchObject({ state: "done", reachedAt: now - 3 * DAY, upNext: false });
-    expect(journey.abilities[0]!.hint).toMatch(/^You can do this. Reached /);
-  });
-
-  it("shows earlier levels as behind you and groups history by level", () => {
-    const progress = { [id("de-a1-introduce", "transfer")]: passed(9) };
-    const path = curriculumProgress("A2", pair, [], progress, now);
-    const journey = levelJourney(path, "A2");
-    expect(journey.stages.slice(0, 2).map((stage) => stage.status)).toEqual(["past", "current"]);
-    expect(milestonesByLevel(path.milestones)).toEqual([
-      expect.objectContaining({ level: "A1", milestones: [expect.objectContaining({ id: "introductions" })] }),
-    ]);
-  });
-
-  it("keeps the bar short of full until what was learned has stuck", () => {
-    const progress = { [id("de-a1-introduce", "transfer")]: passed(3) };
-    const journey = levelJourney(curriculumProgress("A2", pair, [], {}, now), "A2");
-    expect(journey.fraction).toBe(0);
-    expect(levelJourney(curriculumProgress("A1", pair, [], progress, now), "A1").fraction).toBeLessThan(1);
+describe("later levels", () => {
+  it("ask for more breadth, so the same skills count for less", () => {
+    const skill = skills({ people: 12, accusative: 8 });
+    const progress = all(skill, 3);
+    const a1 = milestoneStrengths("A1", skill, progress).find((item) => item.id === "a1-introduce")!;
+    const b1 = milestoneStrengths("B1", skill, progress).find((item) => item.id === "b1-story")!;
+    expect(b1.strength).toBeLessThan(a1.strength);
   });
 });

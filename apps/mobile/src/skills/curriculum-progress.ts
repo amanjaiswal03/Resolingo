@@ -96,9 +96,7 @@ export function curriculumProgress(level: CefrLevel, pair: LanguagePair, lessons
     const best = related.reduce((highest, { fraction }) => Math.max(highest, fraction), 0);
     const updatedAt = related.reduce((latest, entry) => Math.max(latest, entry.updatedAt), 0);
     const finished = related.some(({ lesson, fraction }) => fraction === 1 || (lesson.completed && fraction >= 0.9));
-    const passed = Object.fromEntries(ability.checks.map((kind) =>
-      [kind, ability.goals.some((id) => signals[id]?.[kind]?.curriculumEvidence !== undefined)])) as Partial<Record<CurriculumCheckKind, boolean>>;
-    return { ...ability, passed, practised: ability.tried || best > 0, listening: { fraction: best, finished, updatedAt } };
+    return { ...ability, practised: ability.tried || best > 0, listening: { fraction: best, finished, updatedAt } };
   });
   const listeningPractice = abilities.filter((ability) => !ability.demonstrated && ability.listening.fraction > 0)
     .sort((a, b) => b.listening.updatedAt - a.listening.updatedAt)[0];

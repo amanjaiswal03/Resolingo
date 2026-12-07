@@ -12,7 +12,7 @@ export const grammarGoals = {
   connections: "Connect your ideas",
   hypotheticals: "Talk about what could happen",
 } as const;
-type GrammarGoal = keyof typeof grammarGoals;
+export type GrammarGoal = keyof typeof grammarGoals;
 
 export const grammarRules: Record<GrammarGoal, readonly string[]> = {
   sentences: [
