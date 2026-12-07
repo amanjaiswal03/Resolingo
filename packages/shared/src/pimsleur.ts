@@ -728,7 +728,6 @@ export function arrangePimsleur(input: {
   };
   const present = (item: PimsleurLine, phase: string): void => {
     play(item, phase, "example");
-    modeled.add(normalizeChunk(item.text));
   };
   /**
    * "Repeat after Leo." Then Leo says the line, the learner repeats it in the
@@ -750,7 +749,12 @@ export function arrangePimsleur(input: {
   };
   const ask = (item: PimsleurPhrase, phase: string, answerPhase = phase, cue?: string): void => {
     const meaning = meaningOf(item.translation);
-    if (!meaning || !modeled.has(normalizeChunk(item.text))) return;
+    if (!meaning) return;
+    // A line the learner has never said is modelled first: they repeat it before any recall.
+    if (!modeled.has(normalizeChunk(item.text))) {
+      echo(item, phase, answerPhase);
+      return;
+    }
     const partner = item.speaker === "speakerA" ? names.speakerB : names.speakerA;
     const prompt = cue ?? nextPrompt({ translation: meaning, name: partner });
     const previous = segments.at(-1);
@@ -762,6 +766,13 @@ export function arrangePimsleur(input: {
       delivery: "curious",
     }, speakingPauseMs(item.text, item.language) + pacing.thinkMs);
     play(item, answerPhase, "drill");
+  };
+  // Active recall from the meaning, using the line's own situation cue the first time.
+  const recalled = new Set<string>();
+  const recall = (item: PimsleurPhrase): void => {
+    const key = normalizeChunk(item.text);
+    ask(item, "review", "review", recalled.has(key) ? undefined : item.recallCue);
+    recalled.add(key);
   };
   const linkNote = (text: string): void => {
     const link = input.grammarLink;
@@ -800,47 +811,43 @@ export function arrangePimsleur(input: {
     if (!fresh.includes(plan)) {
       narrate(nextKnown(), "known");
       present(phrase, "known");
+      modeled.add(normalizeChunk(phrase.text)); // Learned in an earlier lesson.
       linkNote(phrase.text);
       continue;
     }
     narrate(explained(phrase, cues.listen), "breakdown", "explanation", pacing.listenMs);
     const pieces = buildupPieces(phrase, chunks);
-    const beginner = input.level === "A1" || input.level === "A2";
-    if (pieces.length === 0 && beginner) {
-      // A short line for a beginner is simply repeated after the speaker.
-      echo(phrase, "breakdown", "answer");
-      linkNote(phrase.text);
-    } else {
+    if (pieces.length > 0) {
+      // Hear the whole line, build it up from the end, then say the whole line after the speaker.
       present(phrase, "breakdown");
       linkNote(phrase.text);
-    }
-    if (pieces.length > 0) {
       if (!builtUp) narrate(cues.buildup, "buildup");
       builtUp = true;
       for (const piece of pieces) {
         if (piece.gloss) narrate(linkedGloss(piece.text, piece.gloss, piece.translation, phrase.language, nativeLanguage), "buildup", "explanation", pacing.listenMs);
         echo({ speaker: phrase.speaker, language: phrase.language, text: piece.text, ...(piece.translation ? { translation: piece.translation } : {}) }, "buildup");
       }
-      ask(phrase, "recall", "answer", phrase.recallCue);
-    } else if (!beginner) {
-      ask(phrase, "recall", "answer", phrase.recallCue);
+      echo(phrase, "buildup", "answer");
+    } else {
+      // The first try is always a repeat: the speaker says the line, then the learner says it.
+      echo(phrase, "breakdown", "answer");
+      linkNote(phrase.text);
     }
     for (const slot of slots.filter((item) => item.afterItem === freshIndex)) {
       const earlier = fresh[slot.item];
-      if (earlier && earlier !== plan) ask(earlier.phrase, "review");
+      if (earlier && earlier !== plan) recall(earlier.phrase);
     }
     freshIndex += 1;
   }
   for (const slot of slots.filter((item) => item.afterItem >= fresh.length)) {
     const earlier = fresh[slot.item];
-    if (earlier) ask(earlier.phrase, "review");
+    if (earlier) recall(earlier.phrase);
   }
 
   if (input.usageTip) narrate(input.usageTip, "usage", "explanation", pacing.listenMs);
   if (variation) {
     narrate(explained(variation, cues.listen), "recombine", "explanation", pacing.listenMs);
-    present(variation, "recombine");
-    ask(variation, "recombine");
+    echo(variation, "recombine");
   }
 
   // Hear the whole exchange again, then take one part of it from memory.

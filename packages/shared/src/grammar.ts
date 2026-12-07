@@ -795,19 +795,43 @@ export function arrangeGrammarLesson(input: {
     push({ kind: "example", phase, language: targetLanguage, text: example.text, translation: example.translation, delivery: "clear" });
     explain(exampleMeaning(example, nativeLanguage), phase, "explanation", listenMs);
   };
+  // Sentences the learner has already said once, after hearing them.
+  const practised = new Set<string>();
+  const authoredUsed = new Set<string>();
+  const model = (item: Drill, phase: string, shown: boolean): void => {
+    if (shown) push({ kind: "example", phase, language: targetLanguage, text: item.answer, translation: item.translation, delivery: "clear" });
+    else show({ text: item.answer, translation: item.translation }, phase);
+  };
+  /**
+   * The first try at a sentence comes right after the teacher says it: the
+   * learner hears it, then says it back. Later recalls ask from the meaning
+   * alone, or with the authored gap or transformation.
+   */
   const ask = (phase: string, item: Drill, index: number): void => {
+    const key = spokenKey(item.answer);
     const translation = disambiguateTranslation(item.translation, item.answer, targetLanguage, nativeLanguage);
+    const answerPhase = phase === "practice" ? "answer" : phase;
+    if (phase !== "warmup" && !practised.has(key)) {
+      const shown = modelKeys.has(key);
+      model(item, phase === "practice" ? "worked" : phase, shown);
+      practised.add(key);
+      push({ kind: "drill", phase, language: nativeLanguage, text: line(nativeLanguage, "nowSay", { translation }), delivery: "curious" },
+        speakingPauseMs(item.answer, targetLanguage) + thinkMs);
+      push({ kind: "drill", phase: answerPhase, language: targetLanguage, text: item.answer, translation, delivery: "clear" });
+      return;
+    }
     const frames = produceCues(translation, nativeLanguage);
     const authored = lessonDisplayText(item.cue).toLocaleLowerCase();
     const carriesMeaning = authored.includes(lessonDisplayText(translation).toLocaleLowerCase());
     const guided = authored.includes("___") || Boolean(item.source && authored.includes(lessonDisplayText(item.source).toLocaleLowerCase()));
-    const useAuthored = phase !== "review" && phase !== "warmup" && item.cue && (carriesMeaning || guided)
-      && !authored.includes(spokenKey(item.answer));
+    const useAuthored = phase !== "warmup" && Boolean(item.cue) && (carriesMeaning || guided)
+      && !authored.includes(key) && !authoredUsed.has(key);
     const prompt = carriesMeaning ? item.cue : `${item.cue} ${line(nativeLanguage, "turn", { translation })}`;
     const cue = takeCue(useAuthored ? [prompt, ...frames] : frames, used, useAuthored ? 0 : index);
     if (!cue || repeatsAnswer(segments.at(-1), { text: item.answer, language: targetLanguage })) return;
+    if (cue === prompt) authoredUsed.add(key);
     push({ kind: "drill", phase, language: nativeLanguage, text: cue, delivery: "curious" }, speakingPauseMs(item.answer, targetLanguage) + thinkMs);
-    push({ kind: "drill", phase: phase === "practice" ? "answer" : phase, language: targetLanguage, text: item.answer, translation, delivery: "clear" });
+    push({ kind: "drill", phase: answerPhase, language: targetLanguage, text: item.answer, translation, delivery: "clear" });
   };
 
   explain(source.welcome ?? line(nativeLanguage, "today", { topic: source.topic.title }), "intro", "narration");
@@ -859,9 +883,7 @@ export function arrangeGrammarLesson(input: {
 
   const slots = scheduleReviewSlots(practice.length, pacing.reviews);
   for (const [index, item] of practice.entries()) {
-    if (!models.some((example) => spokenKey(example.text) === spokenKey(item.answer))) {
-      show({ text: item.answer, translation: item.translation }, "worked");
-    }
+    // Each sentence is said first, then the learner says it back.
     ask("practice", item, index);
     // Recall earlier answers after one, then three, then six other items.
     for (const slot of slots.filter((candidate) => candidate.afterItem === index)) {

@@ -8,6 +8,7 @@ import {
 } from "./grammar.js";
 import { lessonDisplayText, speechSpans } from "./markup.js";
 import { GeneratedLessonSchema, type LessonSegment } from "./schemas.js";
+import { firstTriesFollowModels } from "./lesson-order.js";
 import { recallAnswersFollowPrompts } from "./pimsleur.js";
 import { phrasesToRemember } from "./review.js";
 import { DEFAULT_SPEAKER_NAMES } from "./speakers.js";
@@ -148,6 +149,7 @@ describe("grammar lessons", () => {
     expect(cues(parsed.segments).some((cue) => cue.includes("___"))).toBe(true);
     expect(grammarPromptsAreClear(parsed.segments)).toBe(true);
     expect(recallAnswersFollowPrompts(parsed.segments)).toBe(true);
+    expect(firstTriesFollowModels(parsed.segments)).toBe(true);
     // This rough count leaves out the slower beginner voice and the gaps between clips,
     // which add about half a minute to a lesson that is five to eight minutes long.
     expect(durationMs(parsed.segments)).toBeGreaterThan(4.5 * 60_000);
@@ -171,14 +173,19 @@ describe("grammar lessons", () => {
       expect(group.segments.find((item) => item.kind === "example" && item.text === formal)?.translation).toContain("formally");
       expect(group.segments.filter((item) => item.phase === "answer").length).toBeGreaterThanOrEqual(6);
       expect(grammarPromptsAreClear(group.segments)).toBe(true);
+      expect(firstTriesFollowModels(group.segments)).toBe(true);
     }
   });
 
-  it("models the hook once and speaks German stems and endings in German", () => {
+  it("models the hook once up front, says it again before the first try, and speaks German stems and endings in German", () => {
     const { segments } = lessonFor("de-present");
     const hook = segments.find((segment) => segment.kind === "example" && segment.phase === "hook")!;
-    expect(segments.filter((segment) => segment.kind === "example" && segment.text === hook.text)).toHaveLength(1);
+    const heard = segments.filter((segment) => segment.kind === "example" && segment.text === hook.text);
+    expect(heard.map((segment) => segment.phase)).toEqual(["hook", "worked"]);
     expect(segments[segments.indexOf(hook) + 1]?.text).toBe('That means "I make coffee".');
+    const replay = segments.indexOf(heard[1]!);
+    expect(segments[replay + 1]?.text).toBe("Now you say it: I make coffee.");
+    expect(firstTriesFollowModels(segments)).toBe(true);
     const stemLine = segments.find((segment) => segment.phase === "rule")!;
     const spans = speechSpans(stemLine.text, stemLine.language);
     expect(spans).toContainEqual({ language: "de-DE", text: expect.stringMatching(/^mach-/u) });
@@ -212,10 +219,13 @@ describe("grammar lessons", () => {
       ],
     }, { topic, level: "A1", nativeLanguage: "en-US", targetLanguage: "fr-FR" });
     const segments = GeneratedLessonSchema.parse(lesson).segments;
-    const models = segments.filter((segment) => segment.kind === "example");
-    // Three distinct models, then a fourth drill that is shown as a worked example before it is asked.
-    expect(models.map((segment) => segment.text)).toEqual(["Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
-    expect(models.at(-1)?.phase).toBe("worked");
+    const models = segments.filter((segment) => segment.kind === "example" && segment.phase !== "worked");
+    // Three distinct models up front. Each is said again right before the learner first says it,
+    // and the fourth drill is shown as a worked example before it is asked.
+    expect(models.map((segment) => segment.text)).toEqual(["Je parle.", "Tu parles.", "Il parle."]);
+    expect(segments.filter((segment) => segment.kind === "example" && segment.phase === "worked").map((segment) => segment.text))
+      .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
+    expect(firstTriesFollowModels(segments)).toBe(true);
     expect(segments.filter((segment) => segment.phase === "answer").map((segment) => segment.text))
       .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
     const rule = segments.find((segment) => lessonDisplayText(segment.text).startsWith("Keep parl- and add"))!;
@@ -257,7 +267,10 @@ describe("grammar lessons", () => {
     expect(a1.find((part) => part.phase === "notice" && part.kind === "drill")?.pauseAfterMs)
       .toBeGreaterThan(c1.find((part) => part.phase === "notice" && part.kind === "drill")!.pauseAfterMs!);
     expect(a1.filter((part) => part.phase === "usage").map((part) => part.text)).toEqual(["With a friend, use the informal form."]);
-    expect(c1.filter((part) => part.phase === "recombine" && part.language === "fr-FR")).toHaveLength(2);
+    // Each application is new, so it is said first and then asked: one model and one answer each.
+    expect(c1.filter((part) => part.phase === "recombine" && part.language === "fr-FR" && part.kind === "drill")).toHaveLength(2);
+    expect(c1.filter((part) => part.phase === "recombine" && part.kind === "example")).toHaveLength(2);
+    expect(firstTriesFollowModels(a1) && firstTriesFollowModels(c1)).toBe(true);
     expect(grammarPromptsAreClear(a1) && grammarPromptsAreClear(c1)).toBe(true);
   });
 });
