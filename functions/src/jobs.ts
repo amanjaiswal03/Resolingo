@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import {
   CefrLevelSchema,
+  CurriculumFocusSchema,
   LanguageIdSchema,
   LessonPlanSchema,
   LessonTypeSchema,
@@ -10,11 +11,13 @@ import {
   displayLessonSegment,
   visibleLessonText,
   grammarMemory,
+  germanGoalById,
   type GeneratedLesson,
   type LessonSegment,
   learnerFirstName,
   personalizeSegments,
   stripLearnerPlaceholder,
+  warmupReviewKeys,
 } from "@resolingo/shared";
 import { logger } from "firebase-functions";
 import { DAILY_LIMIT, MAX_TASK_ATTEMPTS, REGION } from "./config.js";
@@ -24,7 +27,7 @@ import { createVertexLessonClient, geminiModel, generateLessonContent } from "./
 import { sendUserPush } from "./push.js";
 import { withoutReservation } from "./quota.js";
 import { lessonAudioUnits } from "./speech.js";
-import { loadDueReviewPhrases } from "./reviews.js";
+import { loadDueReviewPhrases, updateWarmupHistory } from "./reviews.js";
 import { learnerContextPath, loadLearnerContext } from "./context.js";
 import { synthesizeScene, synthesizeSegment } from "./tts.js";
 import { createLessonArtwork } from "./artwork.js";
@@ -131,9 +134,11 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
   const lessonData = claimed.lesson;
   const user = claimed.user;
   const type = LessonTypeSchema.parse(lessonData.type);
-  const nativeLanguage = LanguageIdSchema.parse(user.nativeLanguage);
-  const targetLanguage = LanguageIdSchema.parse(user.targetLanguage);
-  let level = CefrLevelSchema.parse(user.level);
+  const nativeLanguage = LanguageIdSchema.parse(lessonData.curriculumGoalId ? lessonData.nativeLanguage : user.nativeLanguage);
+  const targetLanguage = LanguageIdSchema.parse(lessonData.curriculumGoalId ? lessonData.targetLanguage : user.targetLanguage);
+  let level = CefrLevelSchema.parse(lessonData.curriculumGoalId ? lessonData.level : user.level);
+  const curriculum = targetLanguage === "de-DE" ? germanGoalById(lessonData.curriculumGoalId, level) : undefined;
+  const curriculumFocus = CurriculumFocusSchema.safeParse(lessonData.curriculumFocus).data;
   const topicKey = `${targetLanguage}-${type}`;
   const planParse = LessonPlanSchema.safeParse(lessonData.plan);
   const plan = planParse.success ? planParse.data : undefined;
@@ -185,7 +190,9 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
     const builds = type === "conversation" || type === "grammar";
     const [topics, priorReviews, learner] = await Promise.all([
       recentTopics(payload.uid, topicKey),
-      builds ? loadDueReviewPhrases(payload.uid, targetLanguage, nativeLanguage) : Promise.resolve([]),
+      builds && !welcome ? loadDueReviewPhrases(payload.uid, targetLanguage, nativeLanguage, {
+        now: Date.now(), seed: payload.lessonId, preferredRule: curriculum?.ruleId,
+      }) : Promise.resolve([]),
       builds ? loadLearnerContext(payload.uid, targetLanguage, nativeLanguage) : Promise.resolve(undefined),
     ]);
     const content = await generateLessonContent({
@@ -197,6 +204,8 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       ...(priorReviews.length > 0 ? { priorReviews } : {}),
       ...(learner ? { learner } : {}),
       ...(plan && builds ? { plan } : {}),
+      ...(curriculum ? { curriculum } : {}),
+      ...(curriculumFocus ? { curriculumFocus } : {}),
       ...(phrase ? { phrase } : {}),
       ...(learnerName ? { addressLearner: true } : {}),
     });
@@ -268,22 +277,38 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
     });
     const segments = rendered.flat();
     const artworkPath = await artwork;
+    const listening = await Promise.all((content.curriculumReview?.listening ?? []).map(async (task, index) => {
+      try {
+        const clip = await synthesizeSegment({
+          uid: payload.uid, lessonId: payload.lessonId, level, targetLanguage,
+          segment: { id: `listening_${index}`, kind: "example", language: targetLanguage, speaker: "speakerB", delivery: "clear", text: task.text },
+        });
+        return { ...task, ...(clip.audioPath ? { audioPath: clip.audioPath } : {}) };
+      } catch {
+        logger.warn("curriculum_listening_audio_unavailable", { lessonId: payload.lessonId, index });
+        return task;
+      }
+    }));
 
     const usageRef = db.doc(`users/${payload.uid}/dailyUsage/${lessonData.quotaDate}`);
     const topicRef = db.doc(`users/${payload.uid}/recentTopics/${topicKey}`);
     const contextRef = db.doc(learnerContextPath(payload.uid, targetLanguage));
+    const warmupKeys = content.segments.flatMap((segment) => segment.phase === "warmup" && segment.kind === "drill"
+      && segment.language === targetLanguage && segment.translation
+      ? warmupReviewKeys(segment.text, segment.translation, targetLanguage, nativeLanguage) : []);
     const memory = type === "grammar"
       ? { grammar: grammarMemory(content, targetLanguage) }
       : type === "conversation" ? { conversation: conversationMemory(content, targetLanguage) } : undefined;
     let published = false;
     await db.runTransaction(async (transaction) => {
       published = false;
-      const [currentLesson, usageSnapshot, topicSnapshot] = await Promise.all([
+      const [currentLesson, usageSnapshot, topicSnapshot, contextSnapshot] = await Promise.all([
         transaction.get(lessonRef),
         transaction.get(usageRef),
         transaction.get(topicRef),
+        warmupKeys.length ? transaction.get(contextRef) : Promise.resolve(undefined),
       ]);
-      if (currentLesson.data()?.status === "failed") return;
+      if (!currentLesson.exists || ["failed", "ready"].includes(currentLesson.data()?.status)) return;
       published = true;
       const usage = usageSnapshot.data() ?? {};
       const reservations = withoutReservation(usage.reservations, payload.lessonId);
@@ -293,6 +318,9 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       transaction.update(lessonRef, {
         segments: segments.map((segment) => displayLessonSegment(segment)),
         vocabulary: content.vocabulary ?? [],
+        ...(content.curriculumReview ? {
+          curriculumReview: { ...content.curriculumReview, ...(listening.length ? { listening } : {}) },
+        } : {}),
         status: "ready",
         progress: 100,
         ...(artworkPath ? { artworkPath } : {}),
@@ -308,15 +336,24 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       transaction.update(userRef, { activeLessonId: FieldValue.delete(), lastLessonDate: lessonData.quotaDate, updatedAt: FieldValue.serverTimestamp() });
       const existingTopics = (topicSnapshot.data()?.topics ?? []) as string[];
       const existingFingerprints = (topicSnapshot.data()?.fingerprints ?? []) as string[];
+      const previousGoals: unknown = topicSnapshot.data()?.curriculumByNative?.[nativeLanguage];
+      const curriculumHistory = Array.isArray(previousGoals)
+        ? previousGoals.filter((id): id is string => typeof id === "string" && id !== curriculum?.id)
+        : [];
       transaction.set(topicRef, {
         topics: [topic, ...existingTopics.filter((existing) => existing !== topic)].slice(0, 20),
         fingerprints: [
           createHash("sha256").update(topic.trim().toLowerCase()).digest("hex"),
           ...existingFingerprints,
         ].filter((fingerprint, index, values) => values.indexOf(fingerprint) === index).slice(0, 20),
+        ...(curriculum ? { curriculumByNative: { [nativeLanguage]: [curriculum.id, ...curriculumHistory].slice(0, 50) } } : {}),
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
-      if (memory) transaction.set(contextRef, { ...memory, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (memory || warmupKeys.length) transaction.set(contextRef, {
+        ...memory,
+        ...(warmupKeys.length ? updateWarmupHistory(contextSnapshot?.data(), nativeLanguage, warmupKeys, Date.now()) : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
     });
     if (!published) return;
     await sendUserPush(payload.uid, {

@@ -100,7 +100,7 @@ export function LessonsSkeleton() {
   );
 }
 
-/** Skills: title, quick review, the view picker and a topic list. */
+/** Skills: level progress, review and practice library. */
 export function SkillsSkeleton() {
   return (
     <SkeletonScreen label="Loading your skills">
@@ -108,11 +108,11 @@ export function SkillsSkeleton() {
         <SkeletonBlock width="40%" height={32} radius={10} />
         <SkeletonBlock width="30%" height={14} />
       </View>
-      <SkeletonBlock height={142} radius={24} />
-      <SkeletonBlock height={44} radius={12} />
-      <SkeletonBlock height={48} radius={14} />
+      <SkeletonBlock height={174} radius={22} />
+      <SkeletonBlock height={145} radius={22} />
       <View style={styles.group}>
-        {Array.from({ length: 3 }, (_, index) => <SkeletonBlock key={index} height={76} radius={16} />)}
+        <SkeletonBlock width="35%" height={17} />
+        <SkeletonBlock height={153} radius={18} />
       </View>
     </SkeletonScreen>
   );

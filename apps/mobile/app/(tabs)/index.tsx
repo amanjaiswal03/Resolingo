@@ -139,7 +139,7 @@ export default function HomeScreen() {
       ) : null}
       {user ? (
         <TodayReview key={`${user.uid}:${languagePairKey(profile)}`}
-          uid={user.uid} pair={profile} visible={reviewOpen} onClose={() => setReviewOpen(false)} />
+          uid={user.uid} pair={profile} level={profile.level} visible={reviewOpen} onClose={() => setReviewOpen(false)} />
       ) : null}
     </Screen>
   );

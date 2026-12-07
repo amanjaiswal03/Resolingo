@@ -2,7 +2,8 @@ import {
   conversationSkills, grammarTopics, incompleteReviewAnswer, isEmptyDrill, lessonDisplayText, phraseSimilarity,
   reviewAnswersByMeaning, reviewModelLines, singleVocabularyWord, targetAnswerText,
   vocabularyCategoryLabels, vocabularyWordInLine,
-  type CefrLevel, type ConversationSkill, type LanguageId, type Lesson, type Phrase, type VocabularyCategory,
+  curriculumCheckId, learningReviewKey, MAX_REVIEW_INTERVAL_DAYS, normalizeLearningReview,
+  type CefrLevel, type ConversationSkill, type CurriculumEvidence, type CurriculumGoal, type LanguageId, type Lesson, type Phrase, type VocabularyCategory,
 } from "@resolingo/shared";
 import { grammarGoal, grammarGoals, inferConversationGoal, phraseConversationGoal } from "./goals";
 
@@ -19,6 +20,7 @@ export type ReviewProgress = {
   reviewedAt: number;
   dueAt: number;
   intervalDays: number;
+  curriculumEvidence?: CurriculumEvidence;
 };
 export type ProgressByCard = Record<string, ReviewProgress>;
 
@@ -32,6 +34,10 @@ export type SkillCard = {
   lessonCount?: number;
   audioPath?: string;
   phraseId?: string;
+  prompt?: string;
+  curriculumGoalId?: string;
+  selfRated?: boolean;
+  listeningOptions?: readonly string[];
 };
 
 export type SkillGroup = {
@@ -57,17 +63,21 @@ const MAX_SESSION_QUESTIONS = 5;
 export const languagePairKey = ({ nativeLanguage, targetLanguage }: LanguagePair) =>
   `${nativeLanguage}_${targetLanguage}`;
 
-function normalize(text: string, language: LanguageId): string {
-  return text.normalize("NFKC").toLocaleLowerCase(language).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+const normalize = normalizeLearningReview;
+const phraseKey = learningReviewKey;
+
+export function curriculumReviewId(goalId: string, pair: LanguagePair): string {
+  return curriculumCheckId(goalId, pair.nativeLanguage, pair.targetLanguage, "transfer");
 }
 
-function phraseKey(parts: string[]): string {
-  const value = JSON.stringify(parts);
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = BigInt.asUintN(64, (hash ^ BigInt(value.charCodeAt(index))) * 0x100000001b3n);
-  }
-  return hash.toString(16).padStart(16, "0");
+export function curriculumReviewCard(
+  goal: CurriculumGoal, review: NonNullable<Lesson["curriculumReview"]>, pair: LanguagePair,
+): SkillCard {
+  return {
+    id: curriculumReviewId(goal.id, pair), target: goal.transfer.text, meaning: review.translation,
+    prompt: review.prompt, curriculumGoalId: goal.id,
+    ...(goal.level === "B2" || goal.level === "C1" ? { selfRated: true } : {}),
+  };
 }
 
 export function lessonLanguagePair(lesson: Lesson): LanguagePair | null {
@@ -331,15 +341,15 @@ export function reviewIsDue(progress: ReviewProgress | undefined, now: number): 
 }
 
 export function scheduleReview(previous: ReviewProgress | undefined, input: {
-  attemptId: string; mode: ReviewMode; rating: ReviewRating; now: number;
+  attemptId: string; mode: ReviewMode; rating: ReviewRating; now: number; listeningCheck?: boolean;
 }): ReviewProgress {
-  const { attemptId, mode, rating, now } = input;
-  const repeatRecall = previous?.lastMode === "recall" && previous.lastRating === "got-it" ? previous : undefined;
+  const { attemptId, mode, rating, now, listeningCheck } = input;
+  const repeatRecall = previous?.lastMode === mode && previous.lastRating === "got-it" ? previous : undefined;
   const nextRecall = repeatRecall
-    ? Math.min(32, repeatRecall.intervalDays * (repeatRecall.dueAt <= now ? 2 : 1))
+    ? Math.min(MAX_REVIEW_INTERVAL_DAYS, repeatRecall.intervalDays * (repeatRecall.dueAt <= now ? 2 : 1))
     : 3;
   const intervalDays = rating === "forgot" ? 1
-    : rating === "almost" || mode === "recognition" ? 2
+    : rating === "almost" || (mode === "recognition" && !listeningCheck) ? 2
     : nextRecall;
   return {
     attemptId, lastRating: rating, lastMode: mode,
@@ -351,6 +361,16 @@ export function scheduleReview(previous: ReviewProgress | undefined, input: {
 export type ReviewQuestion =
   | { card: SkillCard; mode: "recall" }
   | { card: SkillCard; mode: "recognition"; options: string[] };
+
+export function curriculumQuestion(card: SkillCard): ReviewQuestion {
+  if (!card.listeningOptions) return { card, mode: "recall" };
+  const options = [...card.listeningOptions];
+  for (let index = options.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [options[index], options[swap]] = [options[swap]!, options[index]!];
+  }
+  return { card, mode: "recognition", options };
+}
 
 function clearlyDifferent(left: string, right: string) {
   const contains = (longer: string, shorter: string) => ` ${longer} `.includes(` ${shorter} `);

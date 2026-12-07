@@ -1,8 +1,10 @@
 import {
   LanguageIdSchema,
   MAX_PROMPT_KNOWN,
+  incompleteReviewAnswer,
   parseConversationMemory,
   parseGrammarMemory,
+  reviewAnswersByMeaning,
   type LanguageId,
   type LearnerContext,
 } from "@resolingo/shared";
@@ -23,16 +25,19 @@ export function dailyPickPath(uid: string, date: string): string {
 }
 
 function knownFrom(docs: DocumentData[], language: LanguageId, nativeLanguage: LanguageId): LearnerContext["known"] {
-  return docs
+  const known = docs
     .filter((data) => LanguageIdSchema.safeParse(data.language).data === language
       && LanguageIdSchema.safeParse(data.nativeLanguage).data === nativeLanguage)
     .filter((data) => typeof data.text === "string" && data.text.trim())
     .sort((left, right) => String(right.lastSeen ?? "").localeCompare(String(left.lastSeen ?? "")))
-    .slice(0, MAX_PROMPT_KNOWN)
     .map((data) => ({
       text: String(data.text).trim(),
       ...(typeof data.translation === "string" && data.translation.trim() ? { translation: data.translation.trim() } : {}),
     }));
+  const translated = known.flatMap(({ text, translation }) => translation ? [{ text, translation }] : []);
+  const models = reviewAnswersByMeaning(translated, language, nativeLanguage);
+  return known.filter(({ text, translation }) => !translation
+    || !incompleteReviewAnswer({ text, translation }, language, nativeLanguage, models)).slice(0, MAX_PROMPT_KNOWN);
 }
 
 /**

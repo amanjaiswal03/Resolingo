@@ -19,7 +19,7 @@ type LessonCreation = {
   busy: boolean;
   availability: string | null;
   pending: PendingCreation | null;
-  start: (type: DailyLessonType) => boolean;
+  start: (type: DailyLessonType, curriculumGoalId?: string) => boolean;
 };
 
 const Context = createContext<LessonCreation | null>(null);
@@ -87,7 +87,7 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
     if (pending && (pendingStatus === "ready" || pendingStatus === "failed")) clearPending(pending.requestId);
   }, [clearPending, pending, pendingStatus]);
 
-  const start = (type: DailyLessonType) => {
+  const start = (type: DailyLessonType, curriculumGoalId?: string) => {
     if (!uid || !today || requesting.current || pendingRef.current?.date === today || active || capReached) return false;
     const requestId = randomUUID();
     const next = { requestId, lessonId: requestId, date: today, type };
@@ -95,7 +95,7 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
     savePending(next);
     void (async () => {
       try {
-        const result = await api.createDailyLesson(type, requestId);
+        const result = await api.createDailyLesson(type, requestId, curriculumGoalId);
         if (!mounted.current) return;
         if (result.lessonId !== requestId && pendingRef.current?.requestId === requestId) {
           savePending({ ...next, lessonId: result.lessonId });

@@ -17,7 +17,8 @@ import { stopOwnedPlayer } from "@/lesson/player-lifecycle";
 import { useAnswerChecks } from "@/lesson/use-answer-checks";
 import { useSpeakAlong } from "@/lesson/use-speak-along";
 import { useLessonCredits } from "@/skills/use-lesson-credits";
-import { hasResumablePosition, lessonDurationLabel, resumePositionMs, type LessonProgress } from "@/playback/lesson-progress";
+import { hasResumablePosition, lessonDurationLabel, listenedDelta, resumePositionMs, type LessonProgress, type ListeningSample } from "@/playback/lesson-progress";
+import type { SaveReason } from "@/playback/LessonProgressProvider";
 import { LessonSpeaker } from "@/playback/LessonTranscript";
 import {
 	elapsedMs,
@@ -88,7 +89,7 @@ export function LessonPlayer({
 	/** Where the learner stopped last time. Read once, when the audio first loads. */
 	savedProgress?: LessonProgress | undefined;
 	/** Reports the lesson position so it can be saved. "tick" comes often while playing. */
-	onProgress?: (positionMs: number, totalMs: number, reason: "tick" | "pause" | "leave" | "reset") => void;
+	onProgress?: (positionMs: number, totalMs: number, reason: SaveReason, listenedMs: number) => void;
 	/** Closes the player from the end-of-lesson card. */
 	onDone?: () => void;
 }) {
@@ -133,6 +134,13 @@ export function LessonPlayer({
 	const reportRef = useRef(onProgress);
 	// eslint-disable-next-line react-hooks/refs -- latest callback for unmount and app-state saves
 	reportRef.current = onProgress;
+	const listeningSample = useRef<ListeningSample | null>(null);
+	const listeningSinceReport = useRef(0);
+	const saveProgress = useCallback((positionMs: number, totalMs: number, reason: SaveReason) => {
+		const listenedMs = Math.floor(listeningSinceReport.current);
+		listeningSinceReport.current -= listenedMs;
+		reportRef.current?.(positionMs, totalMs, reason, listenedMs);
+	}, []);
 	// "deciding" until the audio loads, "seeking"/"applying" while jumping to the saved spot, then "ready".
 	// Positions are only reported once ready, so a half-loaded player never saves 0:00 over a real spot.
 	const resumeState = useRef<"deciding" | "seeking" | "applying" | "ready">("deciding");
@@ -288,6 +296,7 @@ export function LessonPlayer({
 		void (async () => {
 			await setAudioModeAsync(isArmed() ? checkingMode : playbackMode).catch(() => undefined);
 			if (cancelled || !alive.current) return;
+			listeningSample.current = null;
 			player.replace({ uri: sourceUri });
 			player.setPlaybackRate(1);
 			if (resumeState.current === "deciding") {
@@ -344,6 +353,7 @@ export function LessonPlayer({
 		const clip = playable[index];
 		const start = timeline.startsMs[index];
 		if (!clip || index < 0 || start == null) return;
+		listeningSample.current = null;
 		seekGeneration.current += 1;
 		cancelFeedback();
 		completed.current = false;
@@ -380,6 +390,15 @@ export function LessonPlayer({
 		);
 	}, [clipIndex, status.duration, status.isLoaded]);
 	useEffect(() => {
+		if (resumeState.current !== "ready" || !status.isLoaded || scrubbingRef.current) {
+			listeningSample.current = null;
+			return;
+		}
+		const sample = { positionMs: (status.didJustFinish ? status.duration : status.currentTime) * 1_000, at: Date.now(), clip: clipIndex };
+		listeningSinceReport.current += listenedDelta(listeningSample.current, sample, status.playbackRate);
+		listeningSample.current = status.playing ? sample : null;
+	}, [clipIndex, status.currentTime, status.didJustFinish, status.duration, status.isLoaded, status.playbackRate, status.playing]);
+	useEffect(() => {
 		const nearEnd = status.duration > 0 && status.currentTime >= status.duration - 0.25;
 		if (!nearEnd && status.currentTime > 0.3) handledFinish.current = -1;
 		if (!alive.current || !status.didJustFinish) return;
@@ -388,7 +407,7 @@ export function LessonPlayer({
 			completed.current = true;
 			flushCredits();
 			// A finished lesson opens at the start next time.
-			reportRef.current?.(0, timeline.totalMs, "reset");
+			saveProgress(0, timeline.totalMs, "reset");
 			setFinished(true);
 			onComplete();
 			return;
@@ -398,6 +417,7 @@ export function LessonPlayer({
 		handledFinish.current = index;
 		const next = playable[index + 1];
 		if (next) {
+			listeningSample.current = null;
 			handledFinish.current = index + 1;
 			indexRef.current = index + 1;
 			setClipIndex(index + 1);
@@ -409,10 +429,10 @@ export function LessonPlayer({
 		completed.current = true;
 		flushCredits();
 		// A finished lesson opens at the start next time.
-		reportRef.current?.(0, timeline.totalMs, "reset");
+		saveProgress(0, timeline.totalMs, "reset");
 		setFinished(true);
 		onComplete();
-	}, [continuous, flushCredits, onComplete, playable, player, status.currentTime, status.didJustFinish, status.duration, timeline.totalMs]);
+	}, [continuous, flushCredits, onComplete, playable, player, saveProgress, status.currentTime, status.didJustFinish, status.duration, timeline.totalMs]);
 	const chooseSpeed = () => {
 		const labels = speeds.map((speed, index) => `${speed}×${index === speedIndex ? " ✓" : ""}`);
 		const setSpeed = (index: number) => {
@@ -442,6 +462,7 @@ export function LessonPlayer({
 		const target = seekInTimeline(timeline, targetMs);
 		const clip = playable[target.index];
 		if (!clip) return;
+		listeningSample.current = null;
 		const seekId = ++seekGeneration.current;
 		const isCurrentSeek = () => alive.current && seekGeneration.current === seekId;
 		if (continuous) {
@@ -514,6 +535,7 @@ export function LessonPlayer({
 		const duration = status.duration > 0 ? status.duration : timeline.totalMs / 1_000;
 		completed.current = false;
 		pauseLesson();
+		listeningSample.current = null;
 		void player.seekTo(start / timeline.totalMs * duration, 0, 0).then(() => {
 			if (alive.current) player.play();
 		}).catch(() => undefined);
@@ -545,21 +567,21 @@ export function LessonPlayer({
 	useEffect(() => {
 		if (resumeState.current !== "ready" || timeline.totalMs <= 0 || !status.isLoaded) return;
 		positionRef.current = { ms: playedElapsed, totalMs: timeline.totalMs };
-		if (playing && !completed.current) reportRef.current?.(playedElapsed, timeline.totalMs, "tick");
-	}, [playedElapsed, playing, status.isLoaded, timeline.totalMs]);
+		if (playing && !completed.current) saveProgress(playedElapsed, timeline.totalMs, "tick");
+	}, [playedElapsed, playing, saveProgress, status.isLoaded, timeline.totalMs]);
 	const wasPlaying = useRef(false);
 	useEffect(() => {
 		const stopped = wasPlaying.current && !playing;
 		wasPlaying.current = playing;
 		if (!stopped || completed.current || resumeState.current !== "ready") return;
 		const { ms, totalMs } = positionRef.current;
-		if (totalMs > 0) reportRef.current?.(ms, totalMs, "pause");
-	}, [playing]);
+		if (totalMs > 0) saveProgress(ms, totalMs, "pause");
+	}, [playing, saveProgress]);
 	useEffect(() => {
 		const saveNow = () => {
 			if (completed.current || resumeState.current !== "ready") return;
 			const { ms, totalMs } = positionRef.current;
-			if (totalMs > 0) reportRef.current?.(ms, totalMs, "leave");
+			if (totalMs > 0) saveProgress(ms, totalMs, "leave");
 		};
 		const subscription = AppState.addEventListener("change", (next) => {
 			if (next !== "active") saveNow();
@@ -568,13 +590,13 @@ export function LessonPlayer({
 			subscription.remove();
 			saveNow();
 		};
-	}, []);
+	}, [saveProgress]);
 	const startOver = () => {
 		setStartOverDismissed(true);
 		setFinished(false);
 		seekToLessonMs(0);
 		positionRef.current = { ms: 0, totalMs: timeline.totalMs };
-		reportRef.current?.(0, timeline.totalMs, "reset");
+		saveProgress(0, timeline.totalMs, "reset");
 		if (!playing) {
 			autoPlay.current = true;
 			player.play();

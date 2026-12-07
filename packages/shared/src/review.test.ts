@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { phrasesToRemember, reviewItemId, selectDueReviews, touchReview, type ReviewItem } from "./review.js";
+import { singleVocabularyWord, vocabularyWordInLine } from "./review-content.js";
 
 const now = Date.parse("2026-11-15T12:00:00.000Z");
 const names = { teacher: "Mira", speakerA: "Lukas", speakerB: "Anna" };
@@ -17,8 +18,23 @@ function item(overrides: Partial<ReviewItem> & Pick<ReviewItem, "text" | "transl
   };
 }
 
+describe("review vocabulary", () => {
+  it("recognizes written compounds and keeps their boundaries in the source line", () => {
+    expect(singleVocabularyWord("E-Mail.", "de-DE")).toBe("E-Mail");
+    expect(vocabularyWordInLine("E-Mail", "Ich schicke eine E‑Mail.", "de-DE")).toBe(true);
+    expect(vocabularyWordInLine("Mail", "Ich schicke eine E-Mail.", "de-DE")).toBe(false);
+    expect(singleVocabularyWord("Einen Kaffee", "de-DE")).toBeNull();
+  });
+
+  it("distinguishes individual words from full lines in unspaced languages", () => {
+    expect(singleVocabularyWord("コーヒー", "ja-JP")).toBe("コーヒー");
+    expect(singleVocabularyWord("コーヒーをお願いします。", "ja-JP")).toBeNull();
+    expect(vocabularyWordInLine("コーヒー", "コーヒーをお願いします。", "ja-JP")).toBe(true);
+  });
+});
+
 describe("cross-lesson reviews", () => {
-  it("starts at one day and doubles the gap after each lesson", () => {
+  it("records repeat exposure without stretching a learner’s recall interval", () => {
     const first = touchReview(undefined, {
       text: "Danke.",
       translation: "Thanks.",
@@ -37,7 +53,7 @@ describe("cross-lesson reviews", () => {
       speaker: "speakerA",
     }, now + 86_400_000);
     expect(second.strength).toBe(2);
-    expect(second.intervalDays).toBe(2);
+    expect(second.intervalDays).toBe(1);
     expect(reviewItemId("de-DE", "Danke.")).toBe(reviewItemId("de-DE", "danke"));
     expect(reviewItemId("ja-JP", "駅はどこですか。")).toBe(reviewItemId("ja-JP", "駅はどこですか"));
     expect(reviewItemId("ja-JP", "駅はどこですか")).not.toBe(reviewItemId("ja-JP", "駅 は ど こ で す か"));
@@ -51,6 +67,16 @@ describe("cross-lesson reviews", () => {
     const selected = selectDueReviews([due, later, other, older], now, "de-DE", "en-US", 2);
     expect(selected.map((review) => review.text)).toEqual(["Bitte.", "Danke."]);
     expect(selectDueReviews([due, older], now, "de-DE", "en-US", 0)).toEqual([]);
+  });
+
+  it("does not reuse incomplete answers in a later lesson's warm-up", () => {
+    const dueAt = new Date(now - 86_400_000).toISOString();
+    const truncated = item({ text: "Eine, bitte.", translation: "A coffee, please.", dueAt });
+    const full = item({ text: "Einen Kaffee, bitte.", translation: "A coffee, please.", dueAt });
+    expect(selectDueReviews([truncated, full], now, "de-DE", "en-US", 3)).toEqual([full]);
+    expect(selectDueReviews([truncated], now, "de-DE", "en-US", 3)).toEqual([]);
+    const validEllipsis = { ...truncated, translation: "One, please." };
+    expect(selectDueReviews([validEllipsis], now, "de-DE", "en-US", 3)).toEqual([validEllipsis]);
   });
 
   it("remembers drilled phrases once, and skips names and dialogue-only lines", () => {

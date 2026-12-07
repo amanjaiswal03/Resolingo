@@ -16,7 +16,7 @@ import { report, track } from "@/services/telemetry";
 import { useSession } from "@/session/SessionProvider";
 import { useTheme } from "@/theme/tokens";
 import { LessonTranscript } from "./LessonTranscript";
-import { useLessonProgress } from "./LessonProgressProvider";
+import { useLessonProgress, type SaveReason } from "./LessonProgressProvider";
 import { MINI_PLAYER_HEIGHT, usePlayback } from "./PlaybackProvider";
 
 export function NowPlaying() {
@@ -29,14 +29,15 @@ function NowPlayingSession({ lessonId }: { lessonId: string }) {
   const { user, profile } = useSession();
   const { expanded, expand, collapse, close, dockBottom: collapsedOffset } = usePlayback();
   const { progress, save } = useLessonProgress();
-  const saveProgress = useCallback((positionMs: number, totalMs: number, reason: "tick" | "pause" | "leave" | "reset") => {
-    save(lessonId, positionMs, totalMs, reason);
-  }, [lessonId, save]);
+  const [lesson, setLesson] = useState<Lesson | null>(null);
+  const previouslyCompleted = lesson?.completed === true;
+  const saveProgress = useCallback((positionMs: number, totalMs: number, reason: SaveReason, listenedMs: number) => {
+    save(lessonId, positionMs, totalMs, reason, listenedMs, previouslyCompleted);
+  }, [lessonId, previouslyCompleted, save]);
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const { height: screenHeight } = useWindowDimensions();
-  const [lesson, setLesson] = useState<Lesson | null>(null);
   const [resolved, setResolved] = useState<Lesson | null>(null);
   const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null);
   const [jumpTo, setJumpTo] = useState<{ id: string; token: number } | null>(null);

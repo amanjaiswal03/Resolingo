@@ -1,4 +1,5 @@
 import { collection, doc, runTransaction } from "@react-native-firebase/firestore";
+import { recordCurriculumEvidence } from "@resolingo/shared";
 import { firestore } from "@/services/firebase";
 import { onServerQuerySnapshot } from "@/services/server-snapshot";
 import type { LessonCredit } from "./lesson-credits";
@@ -11,6 +12,7 @@ function isRating(value: unknown): value is ReviewRating {
 function parseProgress(value: unknown): ReviewProgress | undefined {
   if (!value || typeof value !== "object") return;
   const data = value as Partial<ReviewProgress>;
+  const evidence = data.curriculumEvidence;
   if (typeof data.attemptId !== "string" || !isRating(data.lastRating) ||
       (data.lastMode !== "recall" && data.lastMode !== "recognition" && data.lastMode !== "lesson") ||
       (data.recallRating !== null && !isRating(data.recallRating)) ||
@@ -26,6 +28,7 @@ function parseProgress(value: unknown): ReviewProgress | undefined {
     reviewedAt: data.reviewedAt,
     dueAt: data.dueAt,
     intervalDays: data.intervalDays,
+    ...(evidence && Number.isSafeInteger(evidence.firstPassedAt) ? { curriculumEvidence: evidence } : {}),
   };
 }
 
@@ -42,7 +45,7 @@ export function subscribeSkillProgress(uid: string, pair: LanguagePair, receive:
 }
 
 export function recordSkillReview(uid: string, pair: LanguagePair, card: SkillCard, input: {
-  attemptId: string; mode: ReviewMode; rating: ReviewRating; now: number;
+  attemptId: string; mode: ReviewMode; rating: ReviewRating; now: number; assisted?: boolean;
 }): Promise<ReviewProgress> {
   const items = collection(firestore, "users", uid, "skillReviews", languagePairKey(pair), "items");
   const reference = doc(items, card.id);
@@ -55,7 +58,14 @@ export function recordSkillReview(uid: string, pair: LanguagePair, card: SkillCa
     }));
     const previous = progressForCard(card, records);
     if (previous && (previous.attemptId === input.attemptId || previous.reviewedAt > input.now)) return previous;
-    const updated = scheduleReview(previous, input);
+    const updated = scheduleReview(previous, {
+      ...input, listeningCheck: Boolean(card.listeningOptions),
+      rating: card.curriculumGoalId && input.assisted && input.rating === "got-it" ? "almost" : input.rating,
+    });
+    const evidence = card.curriculumGoalId ? recordCurriculumEvidence(previous?.curriculumEvidence, {
+      independent: !input.assisted, correct: input.rating === "got-it", now: input.now, context: card.target,
+    }) : undefined;
+    if (evidence) updated.curriculumEvidence = evidence;
     transaction.set(reference, updated);
     return updated;
   });

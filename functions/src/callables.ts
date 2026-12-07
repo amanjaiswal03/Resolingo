@@ -7,6 +7,7 @@ import {
   CreateDailyLessonRequestSchema,
   CreatePhraseLessonRequestSchema,
   DailyPickSchema,
+  germanGoalById,
   type DailyPick,
   planFromPick,
   InitializeProfileRequestSchema,
@@ -36,6 +37,7 @@ import { transcribeWithSpeechToText } from "./stt.js";
 import { PhraseTranslationError, transcribePhraseAudio, translatePhraseContent, translateSpokenPhrase, type PhraseTranslation } from "./translate.js";
 import { vertexProjectId } from "./gemini.js";
 import { dailyPickPath } from "./context.js";
+import { planCurriculum } from "./curriculum.js";
 import { synthesizePhrasePreview } from "./tts.js";
 import type { ZodError } from "zod";
 
@@ -124,6 +126,7 @@ export const createDailyLesson = onCall(callableOptions, async (request) => {
     type: parsed.data.type,
     lessonId: parsed.data.idempotencyKey,
     lessonOfTheDay: parsed.data.lessonOfTheDay === true,
+    ...(parsed.data.curriculumGoalId ? { curriculumGoalId: parsed.data.curriculumGoalId } : {}),
   });
 });
 
@@ -135,7 +138,7 @@ export const createDailyLesson = onCall(callableOptions, async (request) => {
  */
 export async function startDailyLesson(
   uid: string,
-  input: { type: "conversation" | "grammar"; lessonId: string; lessonOfTheDay: boolean },
+  input: { type: "conversation" | "grammar"; lessonId: string; lessonOfTheDay: boolean; curriculumGoalId?: string },
 ): Promise<{ lessonId: string; alreadyExists: boolean }> {
   let lessonId = input.lessonId;
   const userRef = db.doc(`users/${uid}`);
@@ -177,12 +180,23 @@ export async function startDailyLesson(
     }
     const welcome = pick?.kind === "welcome";
     const type = pick?.type ?? input.type;
+    const level = CefrLevelSchema.parse(profile.level);
+    const nativeLanguage = LanguageIdSchema.parse(profile.nativeLanguage);
+    const german = profile.targetLanguage === "de-DE" && !pick;
+    const requestedGoal = germanGoalById(input.curriculumGoalId, level);
+    if (input.curriculumGoalId && (!german || !requestedGoal)) {
+      throw new HttpsError("failed-precondition", "This goal belongs to another learning level. Refresh Skills and try again.");
+    }
     const stale = await inspectActiveLesson(transaction, uid, profile.activeLessonId, nowMs);
     const usageRef = db.doc(`users/${uid}/dailyUsage/${quotaDate}`);
     const usageSnapshot = await transaction.get(usageRef);
     const staleUsage = stale?.quotaDate && stale.quotaDate !== quotaDate
       ? await transaction.get(db.doc(`users/${uid}/dailyUsage/${stale.quotaDate}`))
       : null;
+    const curriculum = german ? await planCurriculum(transaction, {
+      uid, nativeLanguage, level, type, seed: lessonId, now: nowMs,
+      ...(requestedGoal ? { goalId: requestedGoal.id } : {}),
+    }) : undefined;
     if (stale) {
       transaction.update(db.doc(`users/${uid}/lessons/${stale.lessonId}`), {
         status: "failed",
@@ -228,6 +242,11 @@ export async function startDailyLesson(
       segments: [],
       completed: false,
       ...(pick ? { plan: planFromPick(pick) } : {}),
+      ...(curriculum ? {
+        curriculumGoalId: curriculum.goal.id,
+        curriculumFocus: { mode: curriculum.mode, variant: curriculum.variant },
+        level, targetLanguage: "de-DE", nativeLanguage,
+      } : {}),
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });

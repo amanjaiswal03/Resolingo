@@ -677,6 +677,9 @@ export function arrangePimsleur(input: {
   grammarLink?: { text: string; note: string };
   /** Welcome lesson only: a few teaching-language lines on how the app works, before the lesson starts. */
   intro?: string[];
+  /** Curriculum dialogues teach the learner's part and model the partner's replies. */
+  practiceSpeaker?: "speakerA" | "speakerB";
+  listenCheck?: { cue: string; meaning: string };
 }): LessonSegment[] {
   const pacing = conversationPacing[input.level];
   const { cues, names, nativeLanguage, targetLanguage } = input;
@@ -688,7 +691,8 @@ export function arrangePimsleur(input: {
     || mentionsName(item.transliteration, names, true) || carriesProperName(item);
   const isKnown = (text: string): boolean => knownList.length > 0 && Boolean(findKnownPhrase(text, knownList, targetLanguage));
   // Every turn is practised, in the order of the conversation, unless the learner already knows it.
-  const plans = focusPhrases(lines.filter((item) => item.language === targetLanguage), input.phrases, names, pacing.phrases, true);
+  const plans = focusPhrases(lines.filter((item) => item.language === targetLanguage &&
+    (!input.practiceSpeaker || item.speaker === input.practiceSpeaker)), input.phrases, names, pacing.phrases, true);
   const fresh = plans.filter((plan) => !isKnown(plan.phrase.text));
   const priors = (input.priorReviews ?? []).filter((item) =>
     item.language === targetLanguage && item.translation && !scene.has(normalizeChunk(item.text))
@@ -779,6 +783,10 @@ export function arrangePimsleur(input: {
   }
 
   for (const item of lines) play(item, "dialogue", "dialogue");
+  if (input.listenCheck) {
+    narrate(input.listenCheck.cue, "listen-check", "narration", Math.max(3_500, pacing.thinkMs + 2_500));
+    narrate(input.listenCheck.meaning, "listen-check", "explanation", pacing.listenMs);
+  }
   narrate(cues.afterDialogue, "breakdown", "narration", pacing.listenMs);
   const linked = input.grammarLink && plans.some((plan) => normalizeChunk(plan.phrase.text) === normalizeChunk(input.grammarLink!.text));
   if (input.grammarLink && !linked) narrate(input.grammarLink.note, "link", "explanation", pacing.listenMs);
@@ -1107,6 +1115,7 @@ export function shapePimsleurLesson(value: unknown, context: {
   known?: KnownLine[];
   /** The learner's first lesson: keep the model's short appIntro about how the app works. */
   welcome?: boolean;
+  practiceSpeaker?: "speakerA" | "speakerB";
 }): { title: string; topic: string; summary: string; conversationSkill?: ConversationSkill; speakerNames: SpeakerNames; segments: LessonSegment[] } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
@@ -1177,6 +1186,16 @@ export function shapePimsleurLesson(value: unknown, context: {
   const tip = splitSentences(clean(textOf(record.usageTip), names))[0];
   const usageTip = tip && quotesOnScript(tip, vocabulary) ? tip : undefined;
   const intro = context.welcome ? welcomeIntro(record.appIntro, names) : [];
+  const check = record.listenCheck && typeof record.listenCheck === "object"
+    ? record.listenCheck as Record<string, unknown> : undefined;
+  const checkLine = textOf(check?.line);
+  const checkCue = clean(textOf(check?.cue), names);
+  const checkMeaning = clean(textOf(check?.meaning), names);
+  const listenCheck = context.practiceSpeaker && checkLine && checkCue && checkMeaning &&
+    checkCue.length <= 180 && checkMeaning.length <= 180 &&
+    keptLines.some((item) => item.speaker === "speakerB" && normalizeChunk(item.text) === normalizeChunk(checkLine)) &&
+    quotesOnScript(checkCue, vocabulary) && quotesOnScript(checkMeaning, vocabulary)
+    ? { cue: checkCue, meaning: checkMeaning } : undefined;
   const arranged = arrangePimsleur({
     lines: keptLines,
     phrases: onScriptPhrases,
@@ -1192,6 +1211,8 @@ export function shapePimsleurLesson(value: unknown, context: {
     ...(known.length > 0 ? { known } : {}),
     ...(grammarLink ? { grammarLink } : {}),
     ...(intro.length > 0 ? { intro } : {}),
+    ...(context.practiceSpeaker ? { practiceSpeaker: context.practiceSpeaker } : {}),
+    ...(listenCheck ? { listenCheck } : {}),
     seed: hashSeed(title),
   });
   if (!arranged.some((segment) => segment.phase === "answer")) return null;

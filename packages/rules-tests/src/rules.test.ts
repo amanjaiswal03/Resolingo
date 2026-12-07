@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, orderBy, query, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, increment, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 import { getBytes, ref, uploadBytes } from "firebase/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -95,6 +95,13 @@ describe("Firestore owner rules", () => {
     // A spoken answer in a lesson keeps the earlier recall rating.
     await assertSucceeds(setDoc(alice, { ...progress, lastRating: "got-it", lastMode: "lesson", intervalDays: 2, dueAt: reviewedAt + 2 * 86_400_000 }));
     await assertFails(setDoc(alice, { ...progress, lastMode: "listening" }));
+    await assertSucceeds(setDoc(alice, { ...progress, curriculumEvidence: { firstPassedAt: reviewedAt, context: "first task" } }));
+    await assertFails(setDoc(alice, { ...progress, curriculumEvidence: {
+      firstPassedAt: reviewedAt - 60_000, confirmedAt: reviewedAt, context: "first task",
+    } }));
+    await assertSucceeds(setDoc(alice, { ...progress, curriculumEvidence: {
+      firstPassedAt: reviewedAt - 86_400_000, confirmedAt: reviewedAt, context: "first task",
+    } }));
   });
 
   it("makes lessons available after completion and keeps synced review progress with its language pair", async () => {
@@ -126,6 +133,25 @@ describe("Firestore owner rules", () => {
     await assertFails(updateDoc(lesson, { status: "failed", updatedAt: new Date() }));
   });
 
+  it("allows one private level invitation per current level across devices", async () => {
+    await seed();
+    const owner = env.authenticatedContext("alice").firestore();
+    const secondDevice = env.authenticatedContext("alice", { device: "second" }).firestore();
+    const guest = env.authenticatedContext("bob").firestore();
+    const invites = "users/alice/curriculumInvites";
+    const invite = doc(owner, invites, "de-DE_A1");
+    const mark = { offeredAt: serverTimestamp() };
+    await assertFails(setDoc(doc(guest, invites, "de-DE_A1"), mark));
+    await assertFails(setDoc(doc(owner, invites, "de-DE_A2"), mark));
+    await assertFails(setDoc(invite, { offeredAt: new Date(0) }));
+    await assertSucceeds(setDoc(invite, mark));
+    await assertSucceeds(getDoc(doc(secondDevice, invites, "de-DE_A1")));
+    await assertFails(setDoc(doc(secondDevice, invites, "de-DE_A1"), mark));
+    await assertFails(getDoc(doc(guest, invites, "de-DE_A1")));
+    await assertSucceeds(updateDoc(doc(owner, "users/alice"), { level: "A2" }));
+    await assertSucceeds(setDoc(doc(owner, invites, "de-DE_A2"), mark));
+  });
+
   it("keeps a private playback position per lesson and rejects bad positions", async () => {
     const path = "users/alice/lessonProgress/lesson-1";
     const good = { positionMs: 120_000, durationMs: 360_000, updatedAt: 1_700_000_000_000 };
@@ -140,6 +166,19 @@ describe("Firestore owner rules", () => {
     await assertFails(setDoc(doc(alice, path), { ...good, durationMs: 0 }));
     await assertFails(setDoc(doc(alice, path), { ...good, note: "extra" }));
     await assertFails(setDoc(doc(env.unauthenticatedContext().firestore(), path), good));
+  });
+
+  it("syncs listening separately from the bookmark and keeps older bookmark writes valid", async () => {
+    const path = "users/alice/lessonProgress/lesson-1";
+    const alice = env.authenticatedContext("alice").firestore();
+    const bookmark = { positionMs: 120_000, durationMs: 360_000, updatedAt: 1_700_000_000_000 };
+    await assertSucceeds(setDoc(doc(alice, path), bookmark));
+    await assertSucceeds(setDoc(doc(alice, path), { listenedMs: increment(5_000), legacyListenedMs: 120_000 }, { merge: true }));
+    await assertSucceeds(setDoc(doc(alice, path), { positionMs: 0, listenedMs: increment(8_000) }, { merge: true }));
+    expect((await getDoc(doc(alice, path))).data()).toEqual({ ...bookmark, positionMs: 0, listenedMs: 13_000, legacyListenedMs: 120_000 });
+    await assertFails(updateDoc(doc(alice, path), { listenedMs: -1 }));
+    await assertFails(updateDoc(doc(alice, path), { legacyListenedMs: "120000" }));
+    await assertFails(updateDoc(doc(env.authenticatedContext("bob").firestore(), path), { listenedMs: increment(2_000) }));
   });
 });
 

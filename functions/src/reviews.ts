@@ -1,11 +1,16 @@
 import {
   LanguageIdSchema,
+  lessonDisplayText,
+  learningReviewKey,
+  normalizeLearningReview,
   phrasesToRemember,
   reviewAsPhrase,
   reviewItemId,
   selectDueReviews,
+  selectWarmupReviews,
   touchReview,
   type LanguageId,
+  type CurriculumReviewSignal,
   type LessonSegment,
   type PimsleurPhrase,
   type ReviewItem,
@@ -14,8 +19,30 @@ import {
 import type { DocumentData } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "./firebase.js";
+import { learnerContextPath } from "./context.js";
 
 const MAX_STORED_ITEMS = 80;
+const WARMUP_COOLDOWN_MS = 12 * 60 * 60 * 1_000;
+const MAX_RECENT_KEYS = 32;
+
+type WarmupUse = { key: string; at: number };
+
+function recentWarmups(data: DocumentData | undefined, nativeLanguage: LanguageId, now: number): WarmupUse[] {
+  const entries: unknown = data?.warmupByNative?.[nativeLanguage];
+  if (!Array.isArray(entries)) return [];
+  return entries.filter((entry): entry is WarmupUse => entry && typeof entry.key === "string" && typeof entry.at === "number"
+    && entry.at <= now && now - entry.at < WARMUP_COOLDOWN_MS);
+}
+
+export function updateWarmupHistory(data: DocumentData | undefined, nativeLanguage: LanguageId, keys: readonly string[], now: number) {
+  const selected = new Set(keys);
+  return {
+    warmupByNative: { [nativeLanguage]: [
+      ...[...selected].map((key) => ({ key, at: now })),
+      ...recentWarmups(data, nativeLanguage, now).filter(({ key }) => !selected.has(key)),
+    ].slice(0, MAX_RECENT_KEYS) },
+  };
+}
 
 function asItem(id: string, value: DocumentData): ReviewItem | null {
   const text = typeof value.text === "string" ? value.text.trim() : "";
@@ -46,15 +73,52 @@ export async function loadDueReviewPhrases(
   uid: string,
   language: LanguageId,
   nativeLanguage: LanguageId,
-  now = Date.now(),
+  options: { now: number; seed: string; preferredRule?: string | undefined },
 ): Promise<PimsleurPhrase[]> {
+  const { now, seed, preferredRule } = options;
   try {
-    const snapshot = await db.collection(`users/${uid}/reviewItems`).limit(MAX_STORED_ITEMS).get();
+    const [snapshot, memory] = await Promise.all([
+      db.collection(`users/${uid}/reviewItems`).where("language", "==", language).where("nativeLanguage", "==", nativeLanguage)
+        .limit(MAX_STORED_ITEMS).get(),
+      db.doc(learnerContextPath(uid, language)).get(),
+    ]);
     const items = snapshot.docs.flatMap((doc) => {
       const item = asItem(doc.id, doc.data());
       return item ? [item] : [];
     });
-    return selectDueReviews(items, now, language, nativeLanguage, 3).map(reviewAsPhrase);
+    if (!items.length) return [];
+    const reviews = db.collection(`users/${uid}/skillReviews/${nativeLanguage}_${language}/items`);
+    const keys = new Map(items.map((item) => {
+      const target = normalizeLearningReview(lessonDisplayText(reviewAsPhrase(item).text), language);
+      const meaning = normalizeLearningReview(lessonDisplayText(item.translation), nativeLanguage);
+      return [item.id, [learningReviewKey([target]), learningReviewKey([target, meaning])]];
+    }));
+    let ratings = new Map<string, DocumentData | undefined>();
+    try {
+      const refs = [...new Set([...keys.values()].flat())].map((id) => reviews.doc(id));
+      ratings = new Map((await db.getAll(...refs)).map((doc) => [doc.id, doc.data()]));
+    } catch {
+      logger.warn("audio_recall_progress_unavailable", { uid });
+    }
+    const lastRatings = new Map<string, CurriculumReviewSignal["lastRating"]>();
+    const scheduled = items.map((item) => {
+      const rating = (keys.get(item.id) ?? []).flatMap((key) => {
+        const progress = ratings.get(key);
+        return progress && Number.isFinite(progress.reviewedAt) && Number.isFinite(progress.dueAt) ? [progress] : [];
+      }).sort((a, b) => b.reviewedAt - a.reviewedAt)[0];
+      if (rating?.lastRating === "forgot" || rating?.lastRating === "almost" || rating?.lastRating === "got-it") {
+        lastRatings.set(item.id, rating.lastRating);
+      }
+      const dueAt = rating?.dueAt;
+      return typeof dueAt === "number" && Number.isFinite(dueAt) && Math.abs(dueAt) <= 8.64e15
+        ? { ...item, dueAt: new Date(dueAt).toISOString() }
+        : item;
+    });
+    const eligible = selectDueReviews(scheduled, now, language, nativeLanguage, MAX_STORED_ITEMS);
+    return selectWarmupReviews(eligible, {
+      seed, now, recentlyUsed: new Set(recentWarmups(memory.data(), nativeLanguage, now).map(({ key }) => key)),
+      ratings: lastRatings, ...(preferredRule ? { preferredRule } : {}),
+    }).map(reviewAsPhrase);
   } catch (error) {
     logger.warn("review_items_unavailable", { uid, error: error instanceof Error ? error.message : "unknown" });
     return [];
@@ -72,13 +136,13 @@ export async function recordLessonReviews(uid: string, lessonId: string): Promis
   const lesson = lessonSnap.data();
   const user = userSnap.data();
   if (!lesson || lesson.reviewsRecorded === true || lesson.completed !== true) return;
-  const target = LanguageIdSchema.safeParse(user?.targetLanguage);
-  const native = LanguageIdSchema.safeParse(user?.nativeLanguage);
+  const target = LanguageIdSchema.safeParse(lesson.targetLanguage ?? user?.targetLanguage);
+  const native = LanguageIdSchema.safeParse(lesson.nativeLanguage ?? user?.nativeLanguage);
   if (!target.success || !native.success) return;
   const names = lesson.speakerNames as SpeakerNames | undefined;
   if (!names?.teacher || !names.speakerA || !names.speakerB) return;
   const segments = Array.isArray(lesson.segments) ? lesson.segments as LessonSegment[] : [];
-  const seen = phrasesToRemember(segments, names, target.data);
+  const seen = phrasesToRemember(segments, names, target.data, native.data);
   if (seen.length === 0) {
     await lessonRef.set({ reviewsRecorded: true }, { merge: true });
     return;

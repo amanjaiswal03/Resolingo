@@ -1,6 +1,7 @@
 import { useState, type PropsWithChildren } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import type { CefrLevel } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { ErrorState } from "@/components/ErrorState";
 import { Body, Heading } from "@/components/Typography";
@@ -9,7 +10,7 @@ import { createSkillSession, SkillReviewContent } from "./SkillReview";
 import type { LanguagePair } from "./model";
 import { useSkillsLibrary } from "./use-skills-library";
 
-type Props = { uid: string; pair: LanguagePair; onClose: () => void };
+type Props = { uid: string; pair: LanguagePair; level: CefrLevel; onClose: () => void };
 
 export function TodayReview({ visible, ...props }: Props & { visible: boolean }) {
   const theme = useTheme();
@@ -17,18 +18,20 @@ export function TodayReview({ visible, ...props }: Props & { visible: boolean })
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen"
       backdropColor={theme.background} onRequestClose={props.onClose}>
       <SafeAreaView edges={["top", "left", "right"]} style={[styles.screen, { backgroundColor: theme.background }]}>
-        <TodayReviewContent {...props} />
+        <TodayReviewContent {...props} visible={visible} />
       </SafeAreaView>
     </Modal>
   );
 }
 
-function TodayReviewContent({ uid, pair, onClose }: Props) {
+function TodayReviewContent({ uid, pair, level, onClose, visible }: Props & { visible: boolean }) {
   const theme = useTheme();
-  const library = useSkillsLibrary(uid, pair);
-  const { loadingHistory, historyUnavailable, progress, error, skills, loadingOlder, olderLessons, loadEarlier, retry } = library;
+  const library = useSkillsLibrary(uid, pair, level, visible);
+  const { loadingHistory, historyUnavailable, progress, error, skills, curriculum, loadingOlder, olderLessons, loadEarlier, retry } = library;
+  const hasCards = skills.cards.length > 0 || Boolean(curriculum?.checks.length);
+  const loadingCurriculum = visible && pair.targetLanguage === "de-DE" && !curriculum && !error.curriculum;
 
-  if (loadingHistory || loadingOlder || (skills.cards.length > 0 && !progress && !error.reviews)) {
+  if (loadingHistory || loadingOlder || loadingCurriculum || (hasCards && !progress && !error.reviews)) {
     return (
       <ReviewStatus onClose={onClose}>
         <View accessible accessibilityRole="progressbar" accessibilityLabel="Getting your review ready" style={styles.center}>
@@ -38,14 +41,14 @@ function TodayReviewContent({ uid, pair, onClose }: Props) {
       </ReviewStatus>
     );
   }
-  if (historyUnavailable || (error.history && !skills.cards.length)) {
+  if (!hasCards && (historyUnavailable || error.history || error.curriculum)) {
     return (
       <ReviewStatus onClose={onClose}>
         <ErrorState title="Couldn’t load your review" onRetry={retry} />
       </ReviewStatus>
     );
   }
-  if (!skills.cards.length) {
+  if (!hasCards) {
     return (
       <ReviewStatus onClose={onClose}>
         <View style={styles.center}>
@@ -59,9 +62,9 @@ function TodayReviewContent({ uid, pair, onClose }: Props) {
   return <TodayReviewSession uid={uid} pair={library.pair} onClose={onClose} library={library} />;
 }
 
-function TodayReviewSession({ uid, pair, onClose, library }: Props & { library: ReturnType<typeof useSkillsLibrary> }) {
-  const { skills, marked, now, families, week, saved } = library;
-  const [session] = useState(() => createSkillSession("Mixed review", skills.cards, marked, pair, now, families));
+function TodayReviewSession({ uid, pair, onClose, library }: Omit<Props, "level"> & { library: ReturnType<typeof useSkillsLibrary> }) {
+  const { skills, marked, progress, curriculum, now, families, week, saved } = library;
+  const [session] = useState(() => createSkillSession("Review", skills.cards, { ...progress, ...marked }, pair, now, families, curriculum?.checks));
   if (!session) return null;
   return <SkillReviewContent session={session} uid={uid} pair={pair} week={week} onClose={onClose} onSaved={saved} />;
 }

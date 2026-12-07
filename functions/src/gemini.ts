@@ -8,8 +8,15 @@ import {
 } from "@google/genai";
 import {
   ConversationSkillSchema,
+  CurriculumReviewSchema,
+  CurriculumListeningSchema,
   GeneratedLessonSchema,
   LessonVocabularyEntrySchema,
+  incompleteReviewAnswer,
+  reviewAnswersByMeaning,
+  reviewModelLines,
+  singleVocabularyWord,
+  vocabularyWordInLine,
   vocabularyCategoryLabels,
   speechSpans,
   dialogueText,
@@ -19,12 +26,17 @@ import {
   offScriptLines,
   repairMarkup,
   grammarTopicById,
+  germanListening,
+  isEnglish,
+  visibleLessonText,
   selectGrammarTopic,
   shapeGrammarLesson,
   shapePhraseLesson,
   shapePimsleurLesson,
   withoutOffScriptLines,
   type CefrLevel,
+  type CurriculumGoal,
+  type CurriculumMode,
   type GeneratedLesson,
   type LanguageId,
   type LearnerContext,
@@ -39,14 +51,15 @@ import { lessonPrompt } from "./prompts.js";
 /** Shared by every lesson type: teaching lines never bring in target words the lesson does not teach. */
 const ON_SCRIPT = "Stay on this lesson's script. A note, gloss, cue, tip, or chunk only quotes target-language words that appear in this lesson's own lines, and a chunk is cut word for word from its line. Never add an extra example, word, or phrase from another topic.";
 
-const REVIEW_VOCABULARY = `Also return vocabulary for later flashcards: up to 12 key words or short expressions already spoken in this lesson, each with text copied exactly from the target-language audio and translation giving its meaning in the teaching language in that context. Prefer useful words over full sentences. Keep any article the learner needs, skip names and filler, and do not add words just to fill the list. Each entry must include category, one of these IDs: ${Object.entries(vocabularyCategoryLabels).map(([id, label]) => `${id} (${label})`).join(", ")}. Choose the most useful group for this word in context, independently of the lesson topic. For example, a café lesson can contain food, time, and conversation vocabulary. Use other only if none fits.`;
+const REVIEW_VOCABULARY = `Also return vocabulary for later flashcards: up to 12 individual words already spoken in the new material. Each text is exactly one target-language word, copied in the form spoken. For nouns give just the noun, without a separate article. Leave out phrases, sentences, excerpted syllables, names, and filler. Translation gives the meaning of this word alone in context. For example Kaffee means coffee, even when the line was Einen Kaffee, bitte. Never give the full line's translation for a word extracted from it. Each entry includes category, one of these IDs: ${Object.entries(vocabularyCategoryLabels).map(([id, label]) => `${id} (${label})`).join(", ")}. Group the word by its meaning, independently of the lesson topic. Use other only if none fits, and leave the list short if there are few useful words.`;
 
 const SYSTEM_INSTRUCTION = [
   "You are Resolingo's expert multilingual lesson designer. You teach with the Pimsleur method: graduated recall, anticipation (the learner answers before hearing the model), backward buildup of long lines, and lots of speaking.",
   "Return only a JSON object with title, topic, summary, conversationSkill, speakerNames, lines, phrases, and cues. Optional fields are usageTip, grammarLink, and recombinations.",
   "Write one complete conversation of four or five turns with one practical goal. It has a clear opening, a middle where the goal is reached, and a natural close, so it never stops mid-exchange. Every turn stays within the level's word limit and uses language the learner can be expected to say at that level.",
-  "Each dialogue line has speaker (speakerA or speakerB), text, translation, and a BCP-47 language code. The learner practises every turn, so phrases has one entry for every line, in dialogue order, with the exact same speaker and text.",
-  "Each phrase has a short teaching note on meaning or use. A line of four or more words has chunks: one or two pieces taken from the end of the line, growing toward the whole line, each with its own translation. Give a gloss only for a word the learner has not met before.",
+  "Each dialogue line has speaker (speakerA or speakerB), text, translation, and a BCP-47 language code. Include one phrases entry per practised line in dialogue order, with the exact same speaker and text. Practise all lines unless a learner role is assigned.",
+  "Each practised phrase has a short teaching note on meaning or use. A line of four or more words has chunks: one or two pieces taken from the end of the line, growing toward the whole line, each with its own translation. Give a gloss only for a word the learner has not met before.",
+  "Translate the exact text of every line and chunk. Keep each noun and other content word the translation promises in the model answer. A short piece carries only its own meaning, never the meaning of its full line.",
   "Keep teaching notes short and conversational. An optional usageTip is one reliable observation that helps the learner use what they just heard, such as when the same wording sounds polite. Skip trivia, stereotypes, and extra vocabulary. Notes and transitions before a model invite listening only.",
   "A recombination changes one small detail of a taught line, such as the object or the time, and keeps the rest.",
   "When a line repeats a phrase the learner already knows, or differs by one small word at most, set known: true on that line. Prefer new lines, and keep at least three turns new. Never refer to earlier lessons inside the dialogue.",
@@ -94,6 +107,7 @@ const GRAMMAR_INSTRUCTION = [
   "Use four short target-language examples with translations that isolate the same pattern. Ask the learner to notice one concrete change they have heard, then explain it simply.",
   "breakdown walks through the pattern in two or three short steps. Each step has explanation, one teaching-language sentence about one form or one position, and an optional example with text and translation.",
   "Order the drills from guided to free: a fill-the-gap with ___, then a transformation of a given sentence, then full sentences from the meaning alone. Supply support for the first try, then allow the learner to recall without hearing the answer again.",
+  "Give the complete sentence as the answer to a gap or transformation drill. The translation always describes the exact answer field, including every noun and other content word, rather than a longer example or its cue.",
   "recombinations apply the same rule in short real-life situations with familiar vocabulary. When the learner's last conversation is given, set them in that scene and reuse its words, and write bridge as one teaching-language sentence that quotes a line from that conversation word for word and connects it to today's rule. Never invent or alter a line from an earlier lesson.",
   "Use varied speaking cues and give the meaning or exact source sentence. Name whether the learner is speaking to a friend, a group, or formally when this changes the answer.",
   "Wrap every target-language span inside a teaching-language line as [[lang:BCP-47]]...[[/lang]], including isolated letters, stems, prefixes, endings, pronouns, and words spelled the same in both languages. Include the hyphen within an affix span. This applies to explanations, questions, answers, and drill cues. Close each tag, and never include teaching-language words inside it.",
@@ -103,26 +117,25 @@ const GRAMMAR_INSTRUCTION = [
   ON_SCRIPT,
 ].join(" ");
 
-function reviewVocabulary(value: unknown, lesson: GeneratedLesson, target: LanguageId) {
+function reviewVocabulary(value: unknown, lesson: GeneratedLesson, target: LanguageId, native: LanguageId) {
   if (!value || typeof value !== "object" || !("vocabulary" in value) || !Array.isArray(value.vocabulary)) return [];
-  const normalize = (text: string) => text.normalize("NFC").toLocaleLowerCase(target).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
   const lines = lesson.segments
-    .filter((segment) => segment.phase !== "warmup")
+    .filter((segment) => segment.phase !== "warmup" && segment.phase !== "buildup" && segment.phase !== "chunk")
     .flatMap((segment) => speechSpans(segment.text, segment.language))
     .filter((span) => span.language === target)
-    .map((span) => normalize(span.text));
-  const unspaced = /^(ja|zh|th|lo|km|my)(-|$)/u.test(target);
+    .map((span) => span.text);
+  const meanings = reviewAnswersByMeaning(reviewModelLines(lesson.segments, target), target, native);
   const seen = new Set<string>();
   return value.vocabulary.slice(0, 12).flatMap((item) => {
     const entry = LessonVocabularyEntrySchema.safeParse(item);
     if (!entry.success) return [];
-    const key = normalize(entry.data.text);
-    if (!key || seen.has(key) || !lines.some((line) => unspaced
-      ? line.includes(key)
-      : ` ${line} `.includes(` ${key} `))) return [];
+    const text = singleVocabularyWord(entry.data.text, target);
+    if (!text || incompleteReviewAnswer({ ...entry.data, text }, target, native, meanings)) return [];
+    const key = text.toLocaleLowerCase(target);
+    if (seen.has(key) || !lines.some((line) => vocabularyWordInLine(text, line, target))) return [];
     seen.add(key);
-    const { text, translation, category } = entry.data;
-    return [{ text, translation, ...(category ? { category } : {}) }];
+    const { translation, category } = entry.data;
+    return [{ text, translation, verifiedWord: true as const, ...(category ? { category } : {}) }];
   });
 }
 
@@ -217,6 +230,22 @@ function blocked(response: Pick<GenerateContentResponse, "promptFeedback" | "can
   return response.candidates?.[0]?.finishReason === FinishReason.SAFETY;
 }
 
+function approvedEnglishMeaning(value: unknown, goal: CurriculumGoal, type: LessonType): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const fixLine = (line: unknown) => {
+    if (!line || typeof line !== "object" || !("text" in line) || typeof line.text !== "string" ||
+        visibleLessonText(line.text).trim() !== goal.model.text) return line;
+    return { ...line, translation: goal.model.english };
+  };
+  if (type === "grammar") return { ...record, hook: fixLine(record.hook) };
+  return {
+    ...record,
+    lines: Array.isArray(record.lines) ? record.lines.map(fixLine) : record.lines,
+    phrases: Array.isArray(record.phrases) ? record.phrases.map(fixLine) : record.phrases,
+  };
+}
+
 export async function generateLessonContent(
   input: {
     type: LessonType;
@@ -229,6 +258,8 @@ export async function generateLessonContent(
     learner?: LearnerContext;
     /** The lesson of the day or welcome lesson this lesson was started from. */
     plan?: LessonPlan;
+    curriculum?: CurriculumGoal;
+    curriculumFocus?: { mode: CurriculumMode; variant: 0 | 1 };
     /** The learner has a first name, so the model may write {learner} in a greeting and the closing. */
     addressLearner?: boolean;
     phrase?: {
@@ -245,15 +276,25 @@ export async function generateLessonContent(
 ): Promise<GeneratedLesson> {
   const model = geminiModel();
   const generator = createVertexLessonClient(client);
-  const planned = input.type === "grammar" && input.plan?.ruleId
-    ? grammarTopicById(input.targetLanguage, input.level, input.plan.ruleId)
+  const curriculum = input.curriculum;
+  const focus = input.curriculumFocus;
+  const checks = curriculum && focus && input.type === "conversation" ? germanListening[curriculum.id] ?? [] : [];
+  const ruleId = curriculum?.ruleId ?? input.plan?.ruleId;
+  const planned = input.type === "grammar" && ruleId
+    ? grammarTopicById(input.targetLanguage, input.level, ruleId)
     : undefined;
-  const grammarTopic = input.type === "grammar"
+  const selectedTopic = input.type === "grammar"
     ? planned ?? selectGrammarTopic({ language: input.targetLanguage, level: input.level, recentTopics: input.recentTopics })
     : undefined;
+  const grammarTopic = selectedTopic && curriculum ? { ...selectedTopic, prerequisites: [] } : selectedTopic;
   const welcome = input.type === "conversation" && input.plan?.kind === "welcome";
-  const conversationPlan = input.type === "conversation" && input.plan
-    ? { scenario: input.plan.scenario, conversationSkill: input.plan.conversationSkill, welcome }
+  const conversationPlan = input.type === "conversation" && (curriculum || input.plan)
+    ? {
+      scenario: curriculum?.scene ?? input.plan?.scenario,
+      conversationSkill: curriculum?.skill ?? input.plan?.conversationSkill,
+      welcome,
+      ...(curriculum ? { practiceOwnRole: true } : {}),
+    }
     : undefined;
   const prompt = lessonPrompt({
     type: input.type,
@@ -287,16 +328,43 @@ export async function generateLessonContent(
     segment.language === input.targetLanguage && segment.translation
       ? [JSON.stringify({ text: segment.text, translation: segment.translation })]
       : []) ?? [])];
-  const generationPrompt = fixedLines.length
-    ? `${prompt}\n\nFor the vocabulary field, use only words and expressions from these fixed audio lines: ${fixedLines.join(", ")}`
-    : prompt;
+  const teachingLanguage = languageById[input.nativeLanguage].label;
+  const curriculumPrompt = curriculum ? [
+    `This lesson follows a fixed German curriculum objective: ${curriculum.title}. Scene: ${curriculum.scene}`,
+    `The reviewed German model ${JSON.stringify(curriculum.model.text)} must appear verbatim as ${input.type === "grammar" ? "hook.text" : "one speakerA line in the dialogue"}. Its exact English meaning is ${JSON.stringify(curriculum.model.english)}. Translate that meaning faithfully into ${teachingLanguage}. Keep the other examples and turns focused on this objective.`,
+    "Use the learner’s earlier material only where it supports this objective. Teach just enough to complete the task. Reuse high-frequency words the learner has already encountered wherever possible.",
+    ...(focus ? [
+      focus.mode === "introduce"
+        ? "First encounter: make the situation predictable, model the key line clearly, then use guided recall before an independent attempt."
+        : focus.mode === "reinforce"
+          ? "Consolidation: start with familiar vocabulary. Contrast one likely point of confusion, provide a short model, and bring it back later with one changed detail."
+          : "Application: move quickly through the familiar model. Give the learner room to decide what to say in a different plausible situation and connect it to the same grammar or communicative purpose.",
+      focus.variant === 0
+        ? "Use the ordinary version of the assigned scene. Make the partner's replies natural and brief."
+        : "Vary the assigned scene in a way that keeps the reviewed model natural. Change the setting within the same situation or vary a price, time, reply, or other practical detail. Recombine the same pattern while keeping the vocabulary familiar.",
+      ...(input.type === "conversation" ? [
+        "After the first exchange, add one low-pressure listening check before breaking down the speakerA lines. Return listenCheck with line (the exact partner line that supplies the answer), cue (one short question in the teaching language asking for a concrete detail or clear intention), and meaning (a brief answer in the teaching language). Use a detail the listener just heard and leave a moment to think.",
+      ] : [
+        "Teach the grammar as a tool for the assigned situation. Model the contrast audibly, have the learner notice what changes, then move from guided forms to a short new use of the same pattern.",
+      ]),
+    ] : []),
+    ...(isEnglish(input.nativeLanguage) ? [] : [
+      `Separately return curriculumReview with prompt and translation in ${teachingLanguage}. Translate this later assessment cue: ${JSON.stringify(curriculum.transfer.prompt)}. Translate this model answer's meaning: ${JSON.stringify(curriculum.transfer.english)}. Keep the assessment out of the lesson dialogue, drills, and recap.`,
+      ...(checks.length ? [`Also add curriculumReview.listening as an array translating these prompts and their three options into ${teachingLanguage}, in exactly the given order. Preserve numbers and times as written and do not include these tasks in the lesson. ${JSON.stringify(checks.map(({ prompt, options }) => ({ prompt, options })))}`] : []),
+    ]),
+  ].join(" ") : "";
+  const generationPrompt = [
+    prompt,
+    curriculumPrompt,
+    fixedLines.length ? `For the vocabulary field, use only individual words from these fixed audio lines: ${fixedLines.join(", ")}` : "",
+  ].filter(Boolean).join("\n\n");
   const config = lessonGenerationConfig(input.type);
   let sawInvalid = false;
   let phraseRepair = "";
   const repair = input.type === "grammar"
     ? "Return complete grammar source for the assigned topic, with four distinct examples, a breakdown, and the full set of drills. Tag every target-language span with the requested language code."
     : input.type === "conversation"
-    ? "Return a complete dialogue of four or five turns on a fresh topic, with an opening and a natural close. Check the level's word limit for every turn. Give phrases for every turn, with chunks for every turn of four or more words."
+    ? "Return a complete dialogue of four or five turns for the assigned situation, with an opening and a natural close. Check the level's word limit for every turn. Give phrases for the learner's turns, with chunks for practised turns of four or more words."
     : "The previous response was refused, malformed, or repeated a recent topic. Produce a completely valid lesson with a different topic.";
 
   let offScriptRepair = "";
@@ -335,6 +403,7 @@ export async function generateLessonContent(
     let json: unknown;
     try {
       json = asJson(response.text);
+      if (curriculum && isEnglish(input.nativeLanguage)) json = approvedEnglishMeaning(json, curriculum, input.type);
     } catch {
       sawInvalid = true;
       const text = response.text ?? "";
@@ -400,15 +469,52 @@ export async function generateLessonContent(
         targetLanguage: input.targetLanguage,
         level: input.level,
         ...(input.type === "conversation" && input.priorReviews && input.priorReviews.length > 0 ? { priorReviews: input.priorReviews } : {}),
-        ...(input.learner && input.learner.known.length > 0 ? { known: input.learner.known } : {}),
+        ...(input.learner && !curriculum && input.learner.known.length > 0 ? { known: input.learner.known } : {}),
         ...(welcome ? { welcome: true } : {}),
+        ...(curriculum ? { practiceSpeaker: "speakerA" } : {}),
       });
     if (!shaped) {
       sawInvalid = true;
       logger.warn("lesson_shape_rejected", { type: input.type });
       continue;
     }
-    const parsed = GeneratedLessonSchema.safeParse(shaped);
+    const curriculumReview = curriculum
+      ? CurriculumReviewSchema.pick({ prompt: true, translation: true }).safeParse(isEnglish(input.nativeLanguage)
+        ? { prompt: curriculum.transfer.prompt, translation: curriculum.transfer.english }
+        : json && typeof json === "object" && "curriculumReview" in json ? json.curriculumReview : undefined)
+      : undefined;
+    const rawReview = json && typeof json === "object" && "curriculumReview" in json ? json.curriculumReview : undefined;
+    const localized = rawReview && typeof rawReview === "object" && "listening" in rawReview && Array.isArray(rawReview.listening)
+      ? rawReview.listening as unknown[] : [];
+    const listening = checks.flatMap((task, index) => {
+      if (isEnglish(input.nativeLanguage)) return [task];
+      const translated = localized[index];
+      if (!translated || typeof translated !== "object") return [];
+      const result = CurriculumListeningSchema.safeParse({ ...translated, text: task.text });
+      if (!result.success) return [];
+      const { prompt, options } = result.data;
+      return [{ text: task.text, prompt, options }];
+    });
+    if (curriculum && (!curriculumReview?.success || !shaped.segments.some((segment) =>
+      segment.language === input.targetLanguage &&
+      visibleLessonText(segment.text).trim() === curriculum.model.text &&
+      (input.type === "grammar" ? segment.phase === "hook" : segment.speaker === "speakerA" && segment.kind === "drill"))
+      || listening.length !== checks.length)) {
+      sawInvalid = true;
+      logger.warn("curriculum_content_rejected", { goalId: curriculum.id, type: input.type });
+      offScriptRepair = "Keep the assigned German model word for word, include it in active practice for the learner’s role, and return the requested assessment translation.";
+      continue;
+    }
+    const parsed = GeneratedLessonSchema.safeParse({
+      ...shaped,
+      ...(curriculum && input.type === "conversation" ? { conversationSkill: curriculum.skill } : {}),
+      ...(curriculumReview?.success ? {
+        curriculumReview: {
+          prompt: curriculumReview.data.prompt, translation: curriculumReview.data.translation,
+          ...(listening.length ? { listening } : {}),
+        },
+      } : {}),
+    });
     if (!parsed.success) {
       sawInvalid = true;
       logger.warn("lesson_schema_rejected", {
@@ -432,7 +538,7 @@ export async function generateLessonContent(
       sawInvalid = true;
       continue;
     }
-    const vocabulary = reviewVocabulary(json, kept, input.targetLanguage);
+    const vocabulary = reviewVocabulary(json, kept, input.targetLanguage, input.nativeLanguage);
     return vocabulary.length ? { ...kept, vocabulary } : kept;
   }
   throw new Error(sawInvalid ? "MODEL_OUTPUT_INVALID" : "MODEL_OUTPUT_BLOCKED");

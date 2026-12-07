@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { languageById } from "@resolingo/shared";
+import { languageById, type CefrLevel } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
@@ -15,20 +15,18 @@ import { HOW_WOULD_YOU_SAY_ENABLED } from "@/features";
 import { languageFlag } from "@/languages/flags";
 import { usePlayback } from "@/playback/PlaybackProvider";
 import { useSession } from "@/session/SessionProvider";
-import { levelColor, levelName } from "@/skills/levels";
 import {
-  languagePairKey, reviewIsDue, skillMastery,
-  WEEKLY_GOAL_DAYS, type LanguagePair, type MasteryLevel, type ProgressByCard, type ReviewProgress, type SkillCard, type SkillGroup,
+  languagePairKey, masteryLevel, reviewIsDue, type LanguagePair, type ProgressByCard, type ReviewProgress, type SkillCard, type SkillGroup,
 } from "@/skills/model";
 import { createSkillSession, SkillReviewContent, type SkillSession } from "@/skills/SkillReview";
 import { AudioGlyph } from "@/skills/AudioGlyph";
+import { CurriculumPath, MilestoneHistory } from "@/skills/CurriculumPath";
+import type { CurriculumMilestone } from "@/skills/curriculum-progress";
 import { useExampleAudio } from "@/skills/use-example-audio";
 import { useSkillsLibrary } from "@/skills/use-skills-library";
 import { useTheme } from "@/theme/tokens";
 
 const PAGE_EXAMPLES = 8;
-const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
-const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const views = [
   { id: "words", label: "Words" },
   { id: "grammar", label: "Grammar" },
@@ -37,140 +35,190 @@ const views = [
 ] as const;
 type SkillView = (typeof views)[number]["id"];
 type OpenSkill = { group: SkillGroup; kind: SkillView };
-type SkillsSheet =
-  | { kind: "topic"; topic: OpenSkill }
-  | { kind: "progress" }
-  | { kind: "review"; session: SkillSession; from?: OpenSkill };
+type LibrarySheet = { kind: "library"; view: SkillView } | { kind: "topic"; topic: OpenSkill };
+type SkillsSheet = LibrarySheet | { kind: "review"; session: SkillSession; from?: LibrarySheet }
+  | { kind: "milestones"; milestones: CurriculumMilestone[] };
 const shownViews = views.filter((item) => HOW_WOULD_YOU_SAY_ENABLED || item.id !== "phrases");
+const libraryTitles: Record<SkillView, string> = { words: "Words", grammar: "Grammar", conversation: "Conversation", phrases: "Saved phrases" };
+
+function itemCount(count: number, singular: string, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
 
 export default function SkillsRoute() {
   const { profile, user, error, retry } = useSession();
   if (!profile && error) return <Screen><ErrorState onRetry={retry} /></Screen>;
   if (!profile || !user) return <SkillsSkeleton />;
-  return <SkillsScreen key={`${user.uid}:${languagePairKey(profile)}`} uid={user.uid} nativeLanguage={profile.nativeLanguage} targetLanguage={profile.targetLanguage} />;
+  return <SkillsScreen key={`${user.uid}:${languagePairKey(profile)}`} uid={user.uid} nativeLanguage={profile.nativeLanguage}
+    targetLanguage={profile.targetLanguage} level={profile.level} />;
 }
 
-function SkillsScreen({ uid, nativeLanguage, targetLanguage }: LanguagePair & { uid: string }) {
+function SkillsScreen({ uid, nativeLanguage, targetLanguage, level }: LanguagePair & { uid: string; level: CefrLevel }) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { pause } = usePlayback();
   const audio = useExampleAudio();
   const stopAudio = audio.stop;
   const {
-    pair, skills, families, marked, week, now, progress, error, loadingHistory, historyUnavailable,
+    pair, skills, families, marked, week, now, progress, curriculum, error, loadingHistory, historyUnavailable,
     olderLessons, loadingOlder, loadEarlier, saved, retry,
-  } = useSkillsLibrary(uid, { nativeLanguage, targetLanguage });
-  const [view, setView] = useState<SkillView>("words");
+  } = useSkillsLibrary(uid, { nativeLanguage, targetLanguage }, level);
   const [sheet, setSheet] = useState<SkillsSheet | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
+  const hasPath = targetLanguage === "de-DE";
+  const checks = curriculum?.checks ?? [];
+  const hasReview = skills.cards.length > 0 || checks.length > 0;
+  const hasScheduledChecks = Boolean(curriculum?.scheduledChecks);
+  const reviewMetrics = useMemo(() => {
+    if (!progress || loadingHistory || historyUnavailable) return null;
+    const due = skills.cards.filter((card) => reviewIsDue(marked[card.id], now)).length + (curriculum?.dueChecks ?? 0);
+    const remembered = skills.cards.filter((card) => {
+      const result = marked[card.id];
+      return result?.lastMode === "recall" && masteryLevel(result) >= 3;
+    }).length;
+    return { due, remembered };
+  }, [curriculum?.dueChecks, historyUnavailable, loadingHistory, marked, now, progress, skills.cards]);
   useFocusEffect(useCallback(() => stopAudio, [stopAudio]));
-  const overall = useMemo(() => skillMastery(skills.cards, marked), [marked, skills.cards]);
-  const due = progress ? skills.cards.filter((card) => reviewIsDue(marked[card.id], now)).length : 0;
 
   const showSheet = (content: SkillsSheet) => {
     stopAudio();
     setSheet(content);
     setSheetVisible(true);
   };
-  const closeSheet = () => {
+  const dismissSheet = () => {
     stopAudio();
-    if (sheet?.kind === "review" && sheet.from) {
-      setSheet({ kind: "topic", topic: sheet.from });
-      return;
-    }
     setSheetVisible(false);
   };
-  const start = (title: string, pool: SkillCard[], from?: OpenSkill) => {
-    const session = createSkillSession(title, pool, marked, pair, now, families);
+  const closeSheet = () => {
+    if (sheet?.kind === "topic") {
+      showSheet({ kind: "library", view: sheet.topic.kind });
+    } else if (sheet?.kind === "review" && sheet.from) {
+      showSheet(sheet.from);
+    } else {
+      dismissSheet();
+    }
+  };
+  const start = (title: string, pool: SkillCard[], from?: LibrarySheet, includeChecks = false) => {
+    const session = createSkillSession(title, pool, { ...progress, ...marked }, pair, now, families, includeChecks ? checks : []);
     if (!session) return;
     pause();
     showSheet({ kind: "review", session, ...(from ? { from } : {}) });
   };
 
-  if (loadingHistory) return <SkillsSkeleton />;
-  if (historyUnavailable) {
-    return <Screen><ErrorState title="Couldn’t load your skills" message="Check your connection and try again." onRetry={retry} /></Screen>;
-  }
+  if (loadingHistory && !hasPath) return <SkillsSkeleton />;
+  if (historyUnavailable && !hasPath) return <Screen><ErrorState title="Couldn’t load your skills" onRetry={retry} /></Screen>;
 
+  const view = sheet?.kind === "library" ? sheet.view : null;
   const groups = view === "conversation" ? skills.conversations : view === "grammar" ? skills.grammar
     : view === "phrases" && skills.phrases.length ? [{ id: "say", title: "Saved in Say", cards: skills.phrases }] : [];
+  const libraryCounts: Record<SkillView, string> = {
+    words: itemCount(skills.wordGroups.reduce((count, group) => count + group.cards.length, 0), "word"),
+    grammar: itemCount(skills.grammar.length, "topic"),
+    conversation: itemCount(skills.conversations.length, "situation"),
+    phrases: itemCount(skills.phrases.length, "phrase"),
+  };
+
   return (
     <Screen>
       <View style={styles.header}>
-        <View style={styles.headerCopy}>
-          <Title accessibilityRole="header">Skills</Title>
-          <Body muted style={styles.languageLabel}>{languageFlag(targetLanguage)}  {languageById[targetLanguage].label}</Body>
-        </View>
-        {skills.cards.length ? (
-          <PressableScale accessibilityRole="button" onPress={() => showSheet({ kind: "progress" })}
-            style={[styles.progressButton, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Body style={[styles.actionText, { color: theme.primary }]}>Progress</Body>
-          </PressableScale>
-        ) : null}
+        <Title accessibilityRole="header">Skills</Title>
+        <Body muted style={styles.languageLabel}>
+          {languageFlag(targetLanguage)}  {languageById[targetLanguage].label}{hasPath ? "" : ` · Level ${level}`}
+        </Body>
       </View>
 
-      <PracticeHero hasCards={skills.cards.length > 0} due={due}
-        onStart={() => skills.cards.length
-          ? start("Review", skills.cards)
-          : router.navigate("/(tabs)")} />
+      {hasPath ? (
+        <CurriculumPath uid={uid} pair={pair} currentLevel={level} path={progress || curriculum?.listeningPractice ? curriculum : null}
+          unavailable={Boolean(error.curriculum || error.reviews)} canInvite={!sheetVisible}
+          onOpenMilestones={() => {
+            if (curriculum?.milestones?.length) showSheet({ kind: "milestones", milestones: curriculum.milestones });
+          }} />
+      ) : null}
 
-      {error.history || (HOW_WOULD_YOU_SAY_ENABLED && error.phrases) || error.reviews ? (
+      <Card style={styles.reviewCard}>
+        <Heading accessibilityRole="header" style={styles.cardHeading}>Review</Heading>
+        {(hasReview || hasScheduledChecks) && reviewMetrics ? (
+          <Body muted style={styles.small}>
+            {reviewMetrics.due > 0 ? `${itemCount(reviewMetrics.due, "item")} ready to review` : "You’re caught up"}
+            {reviewMetrics.remembered > 0 ? ` · ${reviewMetrics.remembered} recalled over time` : ""}
+          </Body>
+        ) : null}
+        {hasReview ? (
+          <PressableScale accessibilityRole="button" scaleTo={0.98}
+            onPress={() => start("Review", skills.cards, undefined, true)} style={[styles.reviewButton, { backgroundColor: theme.primaryFill }]}>
+            <FlashcardGlyph color={theme.onPrimary} backgroundColor={theme.primaryFill} />
+            <Body style={[styles.reviewLabel, { color: theme.onPrimary }]}>Start review</Body>
+          </PressableScale>
+        ) : (
+          <Body muted style={styles.small}>{hasScheduledChecks ? (reviewMetrics ? "Come back when your next review is ready." : "You’re caught up for now.")
+            : loadingHistory ? "Loading your review material…"
+            : historyUnavailable || error.curriculum ? "Your review material is temporarily unavailable."
+            : "Finish a lesson to add words and examples to your review."}</Body>
+        )}
+      </Card>
+
+      <View style={styles.practice}>
+        <Heading accessibilityRole="header" style={styles.cardHeading}>Practice library</Heading>
+        <View style={[styles.library, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          {shownViews.map(({ id }, index) => (
+            <PracticeRow key={id} label={libraryTitles[id]} divided={index > 0}
+              detail={loadingHistory || historyUnavailable ? undefined : libraryCounts[id]}
+              onPress={() => showSheet({ kind: "library", view: id })} />
+          ))}
+        </View>
+      </View>
+
+      {error.history || error.curriculum || (HOW_WOULD_YOU_SAY_ENABLED && error.phrases) || error.reviews ? (
         <Card>
-          <Body muted>{error.reviews ? "Progress couldn’t sync. You can still practice." : "Some learning history couldn’t load."}</Body>
+          <Body muted>{error.reviews ? "Review progress couldn’t sync." : "Some learning history couldn’t load."}</Body>
           <Button label="Try again" variant="secondary" onPress={retry} />
         </Card>
       ) : null}
 
-      <View accessibilityRole="tablist" accessibilityLabel="Practice library" style={[styles.viewPicker, { borderColor: theme.border }]}>
-        {shownViews.map(({ id, label }) => (
-          <PressableScale scaleTo={0.98} key={id}
-            accessibilityRole="tab" accessibilityState={{ selected: view === id }}
-            onPress={() => { stopAudio(); setView(id); }}
-            style={[styles.viewButton, { borderBottomColor: view === id ? theme.primary : "transparent" }]}>
-            <Body muted={view !== id} style={[styles.viewLabel, view === id && { color: theme.primary }]}>{label}</Body>
-          </PressableScale>
-        ))}
-      </View>
-
-      {view === "words" ? (
-        <VocabularyList groups={skills.wordGroups} progress={marked} now={now} audio={audio}
-          onOpen={(group) => showSheet({ kind: "topic", topic: { group, kind: "words" } })}
-          onPractice={(cards) => start("Word practice", cards)} />
-      ) : groups.length ? (
-        <View style={[styles.library, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          {groups.map((group, index) => (
-            <TopicRow key={group.id} group={group} kind={view} divided={index > 0}
-              onOpen={() => showSheet({ kind: "topic", topic: { group, kind: view } })} />
-          ))}
-        </View>
-      ) : view === "phrases" ? (
-        <Button label="Look up a phrase in Say" variant="secondary" onPress={() => router.push("/say")} />
-      ) : (
-        <Card><Body muted>{view === "conversation"
-          ? "Finish a conversation lesson to see situations you can practice here."
-          : "Finish a grammar lesson to see patterns you can practice here."}</Body></Card>
-      )}
-
-      {olderLessons && view !== "phrases" ? (
-        <Button label="Load earlier lessons" variant="ghost" loading={loadingOlder}
-          onPress={loadEarlier} />
-      ) : null}
-
       <Modal visible={sheetVisible} animationType="slide" presentationStyle="pageSheet"
         backdropColor={theme.background} onRequestClose={closeSheet}>
-        {sheet?.kind === "topic" ? (
+        {sheet?.kind === "milestones" ? (
+          <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+            <SheetHeader label="Milestone history" onClose={closeSheet} />
+            <ScrollView contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
+              <MilestoneHistory milestones={sheet.milestones} />
+            </ScrollView>
+          </View>
+        ) : sheet?.kind === "topic" ? (
           <SkillDetailContent key={`${sheet.topic.kind}:${sheet.topic.group.id}`} open={sheet.topic}
             progress={marked} now={progress ? now : null} families={families} audio={audio}
-            onClose={closeSheet} onPractice={(group, cards) => start(group.title, cards, sheet.topic)}
-            onSay={(phraseId) => { closeSheet(); router.push(`/say/${phraseId}`); }} />
+            onClose={closeSheet} onPractice={(group, cards) => start(group.title, cards, sheet)}
+            onSay={(phraseId) => { dismissSheet(); router.push(`/say/${phraseId}`); }} />
         ) : sheet?.kind === "review" ? (
           <SkillReviewContent key={sheet.session.id} session={sheet.session} uid={uid} pair={pair} week={week}
             onClose={closeSheet} onSaved={saved} />
-        ) : sheet?.kind === "progress" ? (
+        ) : view ? (
           <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-            <SheetHeader label="Progress" onClose={closeSheet} />
-            <ScrollView contentContainerStyle={styles.sheetContent}>
-              <ProgressSummary week={week} counts={overall.counts} />
+            <SheetHeader label={libraryTitles[view]} onClose={closeSheet} />
+            <ScrollView key={view} keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
+              {loadingHistory ? <Body muted>Loading your practice library…</Body> : view === "words" ? (
+                <VocabularyList groups={skills.wordGroups} progress={marked} now={now} audio={audio}
+                  onOpen={(group) => showSheet({ kind: "topic", topic: { group, kind: view } })}
+                  onPractice={(cards) => start("Word practice", cards, { kind: "library", view })} />
+              ) : groups.length ? (
+                <View style={[styles.library, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                  {groups.map((group, index) => (
+                    <TopicRow key={group.id} group={group} kind={view} divided={index > 0}
+                      onOpen={() => showSheet({ kind: "topic", topic: { group, kind: view } })} />
+                  ))}
+                </View>
+              ) : view === "phrases" ? (
+                <Button label="Look up a phrase in Say" variant="secondary" onPress={() => { dismissSheet(); router.push("/say"); }} />
+              ) : (
+                <Card><Body muted>{view === "conversation"
+                  ? "Finish a conversation lesson to practice situations here."
+                  : "Finish a grammar lesson to practice patterns here."}</Body></Card>
+              )}
+              {olderLessons && view !== "phrases" ? (
+                <Button label="Load earlier lessons" variant="ghost" loading={loadingOlder} onPress={loadEarlier} />
+              ) : null}
             </ScrollView>
           </View>
         ) : null}
@@ -179,78 +227,20 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage }: LanguagePair & { 
   );
 }
 
-function PracticeHero({ hasCards, due, onStart }: { hasCards: boolean; due: number; onStart: () => void }) {
+function PracticeRow({ label, detail, divided, onPress }: {
+  label: string;
+  detail?: string | undefined;
+  divided?: boolean;
+  onPress: () => void;
+}) {
   const theme = useTheme();
   return (
-    <View style={[styles.practiceCard, { backgroundColor: theme.navy }]}>
-      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.heroArt}>
-        <View style={[styles.heroFlashcard, styles.heroFlashcardBack, { borderColor: theme.onDark }]} />
-        <View style={[styles.heroFlashcard, styles.heroFlashcardFront, { borderColor: theme.onDark }]}>
-          <View style={[styles.heroMark, { backgroundColor: theme.onDark }]} />
-          <View style={[styles.heroMark, styles.heroMarkShort, { backgroundColor: theme.onDark }]} />
-        </View>
-      </View>
-      <View style={styles.heroCopy}>
-        <Heading accessibilityRole="header" style={styles.heroTitle}>{hasCards ? "Review" : "Your first skills"}</Heading>
-        <Body style={styles.heroDescription}>{!hasCards ? "Finish a lesson to unlock practice."
-          : due ? `${due} ${due === 1 ? "item" : "items"} ready to review`
-          : "Practice what you learned"}</Body>
-      </View>
-      <PressableScale accessibilityRole="button" onPress={onStart}
-        style={[styles.heroButton, { backgroundColor: theme.mint }]}>
-        {hasCards ? <FlashcardGlyph color={theme.navy} backgroundColor={theme.mint} /> : null}
-        <Body style={[styles.heroButtonLabel, { color: theme.navy }]}>{hasCards ? "Start review" : "Go to Today"}</Body>
-      </PressableScale>
-    </View>
-  );
-}
-
-function ProgressSummary({ week, counts }: { week: boolean[]; counts: readonly number[] }) {
-  const theme = useTheme();
-  const done = week.filter(Boolean).length;
-  return (
-    <>
-      <Body muted>Reviewed on {done} {done === 1 ? "day" : "days"} this week · {WEEKLY_GOAL_DAYS} day goal</Body>
-      <View style={styles.days}>
-        {DAY_LETTERS.map((letter, index) => (
-          <View key={DAY_NAMES[index]} accessible
-            accessibilityLabel={`${DAY_NAMES[index]}, ${week[index] ? "reviewed" : "no review"}`} style={styles.day}>
-            <View style={[styles.dayDot, { backgroundColor: week[index] ? theme.primaryTint : theme.surfaceMuted }]}>
-              <Text style={{ color: theme.primary }}>{week[index] ? "✓" : "·"}</Text>
-            </View>
-            <Body muted style={styles.tiny}>{letter}</Body>
-          </View>
-        ))}
-      </View>
-      <StrengthCard counts={counts} />
-    </>
-  );
-}
-
-function StrengthCard({ counts }: { counts: readonly number[] }) {
-  const theme = useTheme();
-  const total = counts.reduce((sum, count) => sum + count, 0) || 1;
-  const strong = (counts[3] ?? 0) + (counts[4] ?? 0);
-  return (
-    <View style={styles.strength}>
-      <View style={styles.strengthTop}>
-        <Heading style={styles.cardHeading}>Recall strength</Heading>
-        <Body muted style={styles.small}>{strong} Strong or better</Body>
-      </View>
-      <View style={styles.stack} accessibilityElementsHidden>
-        {counts.map((count, level) => count ? (
-          <View key={level} style={{ flex: count / total, backgroundColor: levelColor(theme, level as MasteryLevel) }} />
-        ) : null)}
-      </View>
-      <View style={styles.legend}>
-        {counts.map((count, level) => (
-          <View key={level} style={styles.legendItem}>
-            <View style={[styles.swatch, { backgroundColor: levelColor(theme, level as MasteryLevel) }]} />
-            <Body style={styles.small}>{levelName(level as MasteryLevel)} {count}</Body>
-          </View>
-        ))}
-      </View>
-    </View>
+    <PressableScale accessibilityRole="button" onPress={onPress} scaleTo={0.99}
+      style={[styles.practiceRow, divided && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+      <Body style={styles.practiceLabel}>{label}</Body>
+      {detail ? <Body muted style={styles.small}>{detail}</Body> : null}
+      <Text accessibilityElementsHidden style={[styles.chevron, { color: theme.textMuted }]}>›</Text>
+    </PressableScale>
   );
 }
 
@@ -359,13 +349,13 @@ function VocabularyList({ groups, progress, now, audio, onOpen, onPractice }: {
   );
 }
 
-function SheetHeader({ label, onClose }: { label: string; onClose: () => void }) {
+function SheetHeader({ label, onClose, back = false }: { label: string; onClose: () => void; back?: boolean }) {
   const theme = useTheme();
   return (
     <View style={[styles.sheetHeader, { borderColor: theme.border }]}>
       <Body muted style={styles.small}>{label}</Body>
       <Pressable accessibilityRole="button" onPress={onClose} style={styles.headerClose}>
-        <Body style={[styles.actionText, { color: theme.primary }]}>Close</Body>
+        <Body style={[styles.actionText, { color: theme.primary }]}>{back ? "Back" : "Close"}</Body>
       </Pressable>
     </View>
   );
@@ -402,7 +392,7 @@ function SkillDetailContent({ open, progress, now, families, audio, onClose, onP
 
   return (
     <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-      <SheetHeader label={label} onClose={onClose} />
+      <SheetHeader label={label} onClose={onClose} back />
       <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(24, insets.bottom + 12) }]}>
         <View style={styles.detailCopy}>
@@ -500,28 +490,17 @@ function PhraseRow({ card, progress, now, audio, kind, divided, topic, onSay, on
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  headerCopy: { flex: 1, gap: 2 },
+  header: { gap: 2 },
   languageLabel: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
-  progressButton: { minHeight: 44, paddingHorizontal: 13, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, justifyContent: "center" },
   actionText: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
   small: { fontSize: 13, lineHeight: 19 },
   tiny: { fontSize: 12, lineHeight: 16 },
-  practiceCard: { borderRadius: 24, overflow: "hidden", padding: 18, gap: 14 },
-  heroCopy: { paddingRight: 76, gap: 3 },
-  heroTitle: { color: "#FFFFFF", fontSize: 23, lineHeight: 29 },
-  heroDescription: { color: "#D2DEED", fontSize: 14, lineHeight: 20 },
-  heroButton: { flexDirection: "row", gap: 9, alignItems: "center", justifyContent: "center", minHeight: 48, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
-  heroButtonLabel: { fontSize: 16, lineHeight: 22, fontWeight: "800" },
-  heroArt: { position: "absolute", right: 20, top: 16, width: 66, height: 48, opacity: 0.62 },
-  heroFlashcard: { position: "absolute", width: 44, height: 30, borderWidth: 1, borderRadius: 7 },
-  heroFlashcardBack: { right: 3, top: 1, transform: [{ rotate: "17deg" }] },
-  heroFlashcardFront: { left: 3, bottom: 1, justifyContent: "center", gap: 4, paddingLeft: 8, backgroundColor: "#142442", transform: [{ rotate: "-12deg" }] },
-  heroMark: { width: 19, height: 2, borderRadius: 1 },
-  heroMarkShort: { width: 11 },
-  viewPicker: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
-  viewButton: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 3, paddingVertical: 5, borderBottomWidth: 2 },
-  viewLabel: { fontSize: 14, lineHeight: 19, fontWeight: "700", textAlign: "center" },
+  reviewCard: { gap: 12 },
+  reviewButton: { minHeight: 48, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  reviewLabel: { fontWeight: "700" },
+  practice: { gap: 8 },
+  practiceRow: { minHeight: 51, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 15, paddingVertical: 8 },
+  practiceLabel: { flex: 1, fontSize: 16, fontWeight: "700" },
   grid: { gap: 10 },
   library: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, overflow: "hidden" },
   sectionHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6 },
@@ -553,14 +532,5 @@ const styles = StyleSheet.create({
   inlineButton: { minHeight: 44, paddingHorizontal: 4, justifyContent: "center" },
   variationToggle: { minHeight: 44, justifyContent: "center", paddingLeft: 14 },
   variation: { marginLeft: 14, borderLeftWidth: 2 },
-  days: { flexDirection: "row", justifyContent: "space-between" },
-  day: { alignItems: "center", gap: 4, flex: 1 },
-  dayDot: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
-  strength: { gap: 11 },
-  strengthTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: 8 },
   cardHeading: { fontSize: 17, lineHeight: 23 },
-  stack: { flexDirection: "row", height: 12, borderRadius: 6, overflow: "hidden", gap: 2 },
-  legend: { flexDirection: "row", flexWrap: "wrap", columnGap: 14, rowGap: 4 },
-  legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
-  swatch: { width: 10, height: 10, borderRadius: 3 },
 });

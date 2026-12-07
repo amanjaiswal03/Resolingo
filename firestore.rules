@@ -59,6 +59,15 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      match /curriculumInvites/{inviteId} {
+        allow read: if owns(userId);
+        allow create: if owns(userId)
+          && inviteId.matches('^de-DE_(A1|A2|B1|B2)$')
+          && inviteId == currentGermanInvitation(userId)
+          && request.resource.data.keys().hasOnly(['offeredAt'])
+          && request.resource.data.offeredAt == request.time;
+      }
+
       match /skillReviews/{pair}/items/{itemId} {
         allow read: if owns(userId);
         allow create, update: if owns(userId)
@@ -69,15 +78,22 @@ service cloud.firestore {
     }
 
     function validLessonProgress(data) {
-      return data.keys().hasOnly(['positionMs', 'durationMs', 'updatedAt'])
+      return data.keys().hasOnly(['positionMs', 'durationMs', 'updatedAt', 'listenedMs', 'legacyListenedMs'])
         && data.keys().hasAll(['positionMs', 'durationMs', 'updatedAt'])
         && data.durationMs is int && data.durationMs > 0 && data.durationMs <= 14400000
         && data.positionMs is int && data.positionMs >= 0 && data.positionMs <= data.durationMs
-        && data.updatedAt is int && data.updatedAt >= 0;
+        && data.updatedAt is int && data.updatedAt >= 0
+        && (!('listenedMs' in data) || (data.listenedMs is int && data.listenedMs >= 0 && data.listenedMs <= 9007199254740991))
+        && (!('legacyListenedMs' in data) || (data.legacyListenedMs is int && data.legacyListenedMs > 0 && data.legacyListenedMs <= 14400000));
+    }
+
+    function currentGermanInvitation(userId) {
+      let profile = get(/databases/$(database)/documents/users/$(userId)).data;
+      return profile.targetLanguage + '_' + profile.level;
     }
 
     function validSkillReview(data) {
-      return data.keys().hasOnly(['attemptId', 'lastRating', 'lastMode', 'recallRating', 'reviewedAt', 'dueAt', 'intervalDays'])
+      return data.keys().hasOnly(['attemptId', 'lastRating', 'lastMode', 'recallRating', 'reviewedAt', 'dueAt', 'intervalDays', 'curriculumEvidence'])
         && data.keys().hasAll(['attemptId', 'lastRating', 'lastMode', 'recallRating', 'reviewedAt', 'dueAt', 'intervalDays'])
         && data.attemptId is string && data.attemptId.size() == 36
         && data.lastRating in ['got-it', 'almost', 'forgot']
@@ -86,7 +102,19 @@ service cloud.firestore {
         && (data.lastMode != 'recall' || data.recallRating == data.lastRating)
         && data.reviewedAt is int && data.reviewedAt >= 0
         && data.intervalDays is int && data.intervalDays >= 1 && data.intervalDays <= 32
-        && data.dueAt is int && data.dueAt == data.reviewedAt + data.intervalDays * 86400000;
+        && data.dueAt is int && data.dueAt == data.reviewedAt + data.intervalDays * 86400000
+        && (!('curriculumEvidence' in data) || validCurriculumEvidence(data.curriculumEvidence, data.reviewedAt));
+    }
+
+    function validCurriculumEvidence(evidence, reviewedAt) {
+      return evidence is map && evidence.keys().hasOnly(['firstPassedAt', 'confirmedAt', 'context'])
+        && evidence.keys().hasAll(['firstPassedAt', 'context'])
+        && evidence.firstPassedAt is int && evidence.firstPassedAt >= 0 && evidence.firstPassedAt <= reviewedAt
+        && evidence.context is string && evidence.context.size() > 0 && evidence.context.size() <= 300
+        && (!('confirmedAt' in evidence) || (
+          evidence.confirmedAt is int && evidence.confirmedAt >= evidence.firstPassedAt + 86400000
+          && evidence.confirmedAt <= reviewedAt
+        ));
     }
 
     match /{document=**} {

@@ -15,6 +15,10 @@ export type LessonProgress = {
   durationMs: number;
   /** When it was saved, in epoch ms. */
   updatedAt: number;
+  /** Amount of audio played. Older bookmarks may only have a position. */
+  listenedMs?: number;
+  /** One-time estimate carried forward from playback before listening was measured. */
+  legacyListenedMs?: number;
 };
 
 export type ProgressMap = Readonly<Record<string, LessonProgress>>;
@@ -32,6 +36,16 @@ export const CLOUD_SAVE_EVERY_MS = 30_000;
 export const PROGRESS_LIMIT = 100;
 
 const MAX_DURATION_MS = 4 * 60 * 60 * 1_000;
+
+export type ListeningSample = { positionMs: number; at: number; clip: number };
+
+/** Count advances possible at the current speed. Native lock-screen skips can bypass the player controls. */
+export function listenedDelta(previous: ListeningSample | null, sample: ListeningSample, rate: number): number {
+  if (!previous || previous.clip !== sample.clip) return 0;
+  const advance = sample.positionMs - previous.positionMs;
+  const allowed = Math.max(0, sample.at - previous.at) * Math.max(1, rate) + 350;
+  return advance > 0 && advance <= allowed ? advance : 0;
+}
 
 /** True when a saved position is worth resuming from. */
 export function hasResumablePosition(progress: LessonProgress | undefined, totalMs?: number): progress is LessonProgress {
@@ -69,11 +83,16 @@ export function lessonDurationLabel(lesson: Pick<Lesson, "manifest" | "segments"
 
 function validEntry(value: unknown): LessonProgress | null {
   if (!value || typeof value !== "object") return null;
-  const { positionMs, durationMs, updatedAt } = value as Record<string, unknown>;
+  const { positionMs, durationMs, updatedAt, listenedMs, legacyListenedMs } = value as Record<string, unknown>;
   if (typeof positionMs !== "number" || typeof durationMs !== "number" || typeof updatedAt !== "number") return null;
   if (![positionMs, durationMs, updatedAt].every(Number.isFinite)) return null;
   if (positionMs < 0 || durationMs < 0 || durationMs > MAX_DURATION_MS) return null;
-  return { positionMs: Math.round(positionMs), durationMs: Math.round(durationMs), updatedAt: Math.round(updatedAt) };
+  return {
+    positionMs: Math.round(positionMs), durationMs: Math.round(durationMs), updatedAt: Math.round(updatedAt),
+    ...(typeof listenedMs === "number" && Number.isSafeInteger(listenedMs) && listenedMs >= 0 ? { listenedMs } : {}),
+    ...(typeof legacyListenedMs === "number" && Number.isInteger(legacyListenedMs) && legacyListenedMs > 0 && legacyListenedMs <= MAX_DURATION_MS
+      ? { legacyListenedMs } : {}),
+  };
 }
 
 /** Read stored progress, dropping anything malformed. */
@@ -111,7 +130,11 @@ export function mergeProgress(base: ProgressMap, incoming: ProgressMap): Record<
   const out: Record<string, LessonProgress> = { ...base };
   for (const [id, entry] of Object.entries(incoming)) {
     const current = out[id];
-    if (!current || entry.updatedAt > current.updatedAt) out[id] = entry;
+    const newest = !current || entry.updatedAt > current.updatedAt ? entry : current;
+    const listenedMs = Math.max(current?.listenedMs ?? -1, entry.listenedMs ?? -1);
+    const legacyListenedMs = Math.max(current?.legacyListenedMs ?? 0, entry.legacyListenedMs ?? 0);
+    if ((newest.listenedMs ?? -1) === listenedMs && (newest.legacyListenedMs ?? 0) === legacyListenedMs) out[id] = newest;
+    else out[id] = { ...newest, ...(listenedMs >= 0 ? { listenedMs } : {}), ...(legacyListenedMs > 0 ? { legacyListenedMs } : {}) };
   }
   return out;
 }

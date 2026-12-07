@@ -14,7 +14,10 @@ export type LessonVoiceClips = { recalled: string[]; compare: string[]; unclear:
 
 export const api = {
   initializeProfile: (profile: Omit<UserProfile, "uid" | "onboardingComplete" | "unlimitedLessons">) => call("initializeProfile", profile),
-  createDailyLesson: (type: DailyLessonType, idempotencyKey: string) => call<unknown, { lessonId: string; alreadyExists?: boolean }>("createDailyLesson", { type, idempotencyKey }),
+  createDailyLesson: (type: DailyLessonType, idempotencyKey: string, curriculumGoalId?: string) =>
+    call<unknown, { lessonId: string; alreadyExists?: boolean }>("createDailyLesson", {
+      type, idempotencyKey, ...(curriculumGoalId ? { curriculumGoalId } : {}),
+    }),
   lessonVoiceFeedback: (lessonId: string) => call<{ lessonId: string }, LessonVoiceClips>("lessonVoiceFeedback", { lessonId }),
   translatePhrase: (text: string) => call<unknown, {
     phraseId: string;

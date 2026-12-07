@@ -55,6 +55,14 @@ const GERMAN: Record<CefrLevel, Array<Omit<GrammarTopic, "level" | "prerequisite
     { id: "de-negation", title: "Negation with nicht and kein", focus: "kein for a noun with no article, nicht for the rest" },
     { id: "de-questions", title: "Yes-no questions", focus: "the verb moves first when you ask a yes-no question" },
     { id: "de-accusative", title: "Accusative articles", focus: "den and einen for masculine direct objects, die and das unchanged" },
+    { id: "de-origin", title: "Saying where you’re from", focus: "use ich komme aus and du kommst aus with familiar country names that take no article" },
+    { id: "de-w-questions", title: "Questions with wie viel", focus: "put wie viel first, then the conjugated verb and the thing whose price you ask about" },
+    { id: "de-separable-a1", title: "Asking when things start or leave", focus: "in a wann question, conjugate the verb after wann and put its separable prefix last" },
+    { id: "de-perfekt-a1", title: "Talking about yesterday with haben", focus: "use ich habe plus a familiar regular participle at the end to describe one completed activity" },
+    { id: "de-where", title: "Asking where something is", focus: "use wo ist and wo sind to ask where a familiar place or thing is" },
+    { id: "de-polite-modal", title: "Polite requests with können", focus: "start a polite yes-no request with können Sie and put the action verb at the end" },
+    { id: "de-introduce-sein", title: "Using sein to introduce yourself", focus: "use ich bin and du bist for simple personal statements about who or where someone is" },
+    { id: "de-haben-family", title: "Talking about family with haben", focus: "use ich habe and du hast to talk about family and quantities in short sentences" },
   ],
   A2: [
     { id: "de-perfekt-haben", title: "The Perfekt with haben", focus: "habe or hast plus the participle, for most verbs" },
@@ -65,6 +73,9 @@ const GERMAN: Record<CefrLevel, Array<Omit<GrammarTopic, "level" | "prerequisite
     { id: "de-possessive", title: "Possessive articles", focus: "mein, dein, and ihr agreeing with the noun" },
     { id: "de-comparative", title: "Comparatives", focus: "the -er ending and als" },
     { id: "de-prepositions", title: "Two-way prepositions", focus: "in, an, and auf with accusative for direction and dative for location" },
+    { id: "de-ob", title: "Polite indirect questions with ob", focus: "turn a yes-no question into an indirect question with ob and put its conjugated verb last" },
+    { id: "de-weil-a2", title: "Giving a simple reason with weil", focus: "use weil to add one short reason and put the conjugated verb last, including a modal after its infinitive" },
+    { id: "de-time-plans", title: "Saying the day and time of a plan", focus: "use am with the day and um with the clock time in a short proposal" },
   ],
   B1: [
     { id: "de-weil", title: "Clauses with weil", focus: "weil sends the conjugated verb to the end" },
@@ -75,6 +86,7 @@ const GERMAN: Record<CefrLevel, Array<Omit<GrammarTopic, "level" | "prerequisite
     { id: "de-reflexive", title: "Reflexive verbs", focus: "mich and mir with verbs like sich freuen" },
     { id: "de-wurde", title: "The würde conditional", focus: "würde plus the infinitive for a polite or hypothetical wish" },
     { id: "de-passive", title: "The passive with werden", focus: "wird plus the participle, and the agent with von" },
+    { id: "de-wenn", title: "Making a backup plan with wenn", focus: "put the verb last in a condition with wenn and put the conjugated main verb directly after the comma when the condition comes first" },
   ],
   B2: [
     { id: "de-konjunktiv-ii", title: "The Konjunktiv II", focus: "wäre, hätte, and würde for unreal situations" },
@@ -85,11 +97,12 @@ const GERMAN: Record<CefrLevel, Array<Omit<GrammarTopic, "level" | "prerequisite
     { id: "de-reported", title: "Reported speech with Konjunktiv I", focus: "sei and habe when reporting what someone said" },
     { id: "de-participle", title: "Participle clauses", focus: "a participle phrase in front of the noun" },
     { id: "de-connectors", title: "Connectors and word order", focus: "obwohl, trotzdem, and which ones send the verb last" },
+    { id: "de-zwar-aber", title: "Weighing a trade-off with zwar … aber", focus: "acknowledge a drawback with zwar and contrast it with the point that matters more after aber" },
   ],
   C1: [
     { id: "de-modal-subjective", title: "Subjective meaning of modal verbs", focus: "dürfte, müsste, and soll for inference and hearsay" },
     { id: "de-nominal-style", title: "Nominal style", focus: "packing a clause into a noun phrase in formal German" },
-    { id: "de-concession", title: "Concessive clauses", focus: "wenn auch and obgleich with the verb at the end" },
+    { id: "de-concession", title: "Concessive clauses", focus: "use auch wenn to acknowledge a counterpoint, with the conjugated verb last in the concessive clause" },
     { id: "de-hypothetical", title: "Hypothetical past", focus: "hätte gemacht and wäre gegangen for a past that did not happen" },
   ],
 };

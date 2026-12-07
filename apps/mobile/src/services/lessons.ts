@@ -1,7 +1,7 @@
 import { Image } from "react-native";
-import { collection, doc, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where, type FirebaseFirestoreTypes } from "@react-native-firebase/firestore";
+import { collection, doc, increment, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where, type FirebaseFirestoreTypes } from "@react-native-firebase/firestore";
 import { getDownloadURL, ref } from "@react-native-firebase/storage";
-import { displayLessonSegment, LessonSchema, visibleLessonText, type Lesson, type UserProfile } from "@resolingo/shared";
+import { CurriculumReviewSchema, displayLessonSegment, germanCurriculum, visibleLessonText, LessonSchema, type CefrLevel, type Lesson, type UserProfile } from "@resolingo/shared";
 import { firestore, storage } from "./firebase";
 import { onServerDocSnapshot, onServerQuerySnapshot } from "./server-snapshot";
 
@@ -108,6 +108,29 @@ export function subscribeCompletedLessons(
   }, onError);
 }
 
+export type CurriculumLesson = Pick<Lesson, "id" | "type" | "completed" | "createdAt" | "updatedAt" | "curriculumReview"> & { goalId: string };
+
+export function subscribeCurriculumLessons(
+  uid: string, nativeLanguage: UserProfile["nativeLanguage"], level: CefrLevel,
+  receive: (lessons: CurriculumLesson[]) => void, onError: (error: Error) => void,
+): () => void {
+  const goals = germanCurriculum[level].map(({ id }) => id);
+  const lessons = query(collection(firestore, "users", uid, "lessons"), where("curriculumGoalId", "in", goals));
+  return onServerQuerySnapshot(lessons, (snapshot) => {
+    receive(snapshot.docs.flatMap((document) => {
+      const data = document.data();
+      if (data.nativeLanguage !== nativeLanguage || data.targetLanguage !== "de-DE" || data.status !== "ready" ||
+          (data.type !== "conversation" && data.type !== "grammar")) return [];
+      const review = CurriculumReviewSchema.safeParse(data.curriculumReview);
+      return [{
+        id: document.id, goalId: String(data.curriculumGoalId), type: data.type,
+        completed: data.completed === true, createdAt: iso(data.createdAt), updatedAt: iso(data.updatedAt),
+        ...(review.success ? { curriculumReview: review.data } : {}),
+      }];
+    }).sort((left, right) => right.createdAt.localeCompare(left.createdAt)));
+  }, onError);
+}
+
 const artworkUrls = new Map<string, Promise<string | undefined>>();
 
 /** Resolves the artwork download URL once per path. Missing or unreadable artwork falls back to the badge. */
@@ -154,6 +177,10 @@ export function subscribeLessonProgress(
   }, onError);
 }
 
-export async function saveLessonProgress(uid: string, lessonId: string, progress: { positionMs: number; durationMs: number; updatedAt: number }): Promise<void> {
-  await setDoc(doc(firestore, "users", uid, "lessonProgress", lessonId), progress);
+export async function saveLessonProgress(uid: string, lessonId: string, progress: { positionMs: number; durationMs: number; updatedAt: number }, listening?: { deltaMs: number; legacyListenedMs: number }): Promise<void> {
+  await setDoc(doc(firestore, "users", uid, "lessonProgress", lessonId), {
+    ...progress,
+    ...(listening ? { listenedMs: increment(listening.deltaMs) } : {}),
+    ...(listening && listening.legacyListenedMs > 0 ? { legacyListenedMs: listening.legacyListenedMs } : {}),
+  }, { merge: true });
 }

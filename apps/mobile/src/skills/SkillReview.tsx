@@ -12,7 +12,7 @@ import { gradePhrase, wordMatches, type WordMatch } from "@/lesson/phrase-match"
 import { useTheme } from "@/theme/tokens";
 import { levelColor, levelInk, levelName } from "./levels";
 import {
-  masteryLevel, progressForCard, reviewIsDue, reviewQuestions, WEEKLY_GOAL_DAYS, type LanguagePair, type MasteryLevel, type ProgressByCard, type ReviewProgress, type ReviewQuestion, type ReviewRating, type SkillCard,
+  curriculumQuestion, masteryLevel, progressForCard, reviewIsDue, reviewQuestions, WEEKLY_GOAL_DAYS, type LanguagePair, type MasteryLevel, type ProgressByCard, type ReviewProgress, type ReviewQuestion, type ReviewRating, type SkillCard,
 } from "./model";
 import { recordSkillReview } from "./progress";
 import { AudioGlyph } from "./AudioGlyph";
@@ -24,9 +24,13 @@ export type SkillSession = { id: string; title: string; questions: ReviewQuestio
 export function createSkillSession(
   title: string, cards: readonly SkillCard[], progress: ProgressByCard, pair: LanguagePair, now: number,
   families: ReadonlyMap<string, string>,
+  checks: readonly SkillCard[] = [],
 ): SkillSession | null {
   const dueOnly = cards.some((card) => reviewIsDue(progress[card.id], now));
-  const questions = reviewQuestions(cards, progress, pair, now, dueOnly, families);
+  const questions = [
+    ...checks.slice(0, 2).map(curriculumQuestion),
+    ...reviewQuestions(cards.filter((card) => !card.curriculumGoalId), progress, pair, now, dueOnly, families),
+  ].slice(0, 5);
   return questions.length ? { id: randomUUID(), title, questions, before: progress } : null;
 }
 
@@ -99,7 +103,7 @@ export function SkillReviewContent({ session, uid, pair, week, onClose, onSaved 
   );
 }
 
-type Attempt = { rating: ReviewRating; attemptId: string; now: number };
+type Attempt = { rating: ReviewRating; attemptId: string; now: number; assisted?: boolean };
 type Stage = "prompt" | "listening" | "checking" | "result" | "reveal";
 type Result = { heard: string; level: "matched" | "close" | "retry" | "unclear"; words: WordMatch[] };
 
@@ -122,23 +126,35 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
   const { card } = question;
   const [stage, setStage] = useState<Stage>("prompt");
   const [hint, setHint] = useState(false);
+  const [quietMode, setQuietMode] = useState(Boolean(card.selfRated));
   const [tries, setTries] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [firstTry, setFirstTry] = useState<Spoken | undefined>();
   const [notice, setNotice] = useState<{ text: string; settings?: boolean } | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [showWords, setShowWords] = useState(!card.audioPath);
+  const [heardAudio, setHeardAudio] = useState(false);
+  const usedHint = useRef(false);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [saved, setSaved] = useState<Reviewed | null>(null);
   const [error, setError] = useState(false);
   const saving = useRef(false);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; speech.cancel(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const heardListeningPrompt = Boolean(card.listeningOptions && card.audioPath && audio.state(card.audioPath) === "playing");
+  useEffect(() => {
+    // Let the learner answer after the clip has played, even if it has already ended.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (heardListeningPrompt) setHeardAudio(true);
+  }, [heardListeningPrompt]);
 
   const submit = async (rating: ReviewRating, spoken = firstTry) => {
     if (saving.current || saved) return;
     saving.current = true;
-    const entry = attempt?.rating === rating ? attempt : { rating, attemptId: randomUUID(), now: Date.now() };
+    const entry = attempt?.rating === rating ? attempt : {
+      rating, attemptId: randomUUID(), now: Date.now(),
+      ...(card.curriculumGoalId && (usedHint.current || tries > 1) ? { assisted: true } : {}),
+    };
     setAttempt(entry);
     setError(false);
     try {
@@ -190,9 +206,10 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
     const picked = attempt !== null;
     return (
       <>
-        <LevelRow skillLevel={from} />
+        {card.curriculumGoalId ? null : <LevelRow skillLevel={from} />}
         <Card style={styles.promptCard}>
-          <Body muted style={styles.small}>What does this mean?</Body>
+          <Body muted style={styles.small}>{card.listeningOptions ? "Listen and choose" : "What does this mean?"}</Body>
+          {card.listeningOptions ? <Heading style={styles.prompt}>{card.prompt}</Heading> : null}
           {card.audioPath ? (
             <Pressable accessibilityRole="button" accessibilityLabel={audio.label(card.audioPath)} accessibilityState={{ busy: audio.state(card.audioPath) === "loading" }}
               onPress={() => card.audioPath && void audio.play(card.audioPath)}
@@ -200,7 +217,7 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
               <AudioGlyph state={audio.state(card.audioPath)} color="#FFFFFF" style={styles.listenGlyph} />
             </Pressable>
           ) : null}
-          {showWords || picked ? <Heading style={styles.prompt}>{card.target}</Heading> : (
+          {showWords || picked ? <Heading style={styles.prompt}>{card.target}</Heading> : card.listeningOptions ? null : (
             <Pressable accessibilityRole="button" onPress={() => setShowWords(true)} style={styles.inline}>
               <Body style={{ color: theme.primary }}>Show the words</Body>
             </Pressable>
@@ -212,7 +229,9 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
           const background = picked && right ? theme.successFill : picked && chosen ? "#FFE3DD" : theme.surface;
           const border = picked && right ? theme.success : picked && chosen ? theme.coral : theme.border;
           return (
-            <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: chosen, disabled: picked }} disabled={picked}
+            <Pressable key={option} accessibilityRole="radio"
+              accessibilityState={{ checked: chosen, disabled: picked || Boolean(card.listeningOptions && !heardAudio) }}
+              disabled={picked || Boolean(card.listeningOptions && !heardAudio)}
               onPress={() => { setChoice(option); void submit(right ? "got-it" : "forgot"); }}
               style={[styles.option, { backgroundColor: background, borderColor: border, borderWidth: picked && (right || chosen) ? 2 : StyleSheet.hairlineWidth }]}>
               <Body style={picked && (right || chosen) ? { color: theme.navy, fontWeight: "700" } : undefined}>{option}</Body>
@@ -220,7 +239,7 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
           );
         })}
         {picked ? <Body accessibilityLiveRegion="polite" style={[styles.feedback, { color: choice === card.meaning ? theme.success : theme.danger }]}>
-          {choice === card.meaning ? "Right. You understood it." : `It means “${card.meaning}”.`}
+          {choice === card.meaning ? "Right. You understood it." : card.listeningOptions ? `The answer is ${card.meaning}.` : `It means “${card.meaning}”.`}
         </Body> : null}
         <SaveFooter attempt={attempt} saved={saved} error={error} last={last} onRetry={() => attempt && void submit(attempt.rating)}
           onSkip={() => attempt && onNext({ question, rating: attempt.rating, from, to: from })} onNext={() => saved && onNext(saved)} />
@@ -233,32 +252,41 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
   const hintText = card.target.split(/\s+/u).slice(0, card.target.split(/\s+/u).length > 4 ? 2 : 1).join(" ");
   return (
     <>
-      <LevelRow skillLevel={saved ? saved.to : from} />
+      {card.curriculumGoalId ? null : <LevelRow skillLevel={saved ? saved.to : from} />}
       <Card style={styles.promptCard}>
         <Body muted style={styles.small}>Say it in {languageById[pair.targetLanguage].label}</Body>
-        <Title style={styles.meaning}>{card.meaning}</Title>
+        <Title style={styles.meaning}>{card.prompt ?? card.meaning}</Title>
         {hint && shown !== "result" && shown !== "reveal" ? <Body style={[styles.hint, { color: theme.primary }]}>Starts with “{hintText} …”</Body> : null}
       </Card>
 
       {shown === "prompt" ? (
         <>
-          <View style={styles.micArea}>
+          {quietMode ? (
+            <>
+              <Body muted style={styles.center}>Try answering in your own words, aloud or to yourself.</Body>
+              <Button label="Show an example answer" onPress={() => setStage("reveal")} />
+            </>
+          ) : <View style={styles.micArea}>
             <Pressable accessibilityRole="button" accessibilityLabel="Tap and speak" onPress={listen}
               style={({ pressed }) => [styles.mic, { backgroundColor: pressed ? theme.primaryPressed : theme.primaryFill }]}>
               <MicGlyph color="#FFFFFF" size={44} />
             </Pressable>
             <Body style={styles.micLabel}>{tries ? "Listen once more, then try again" : "Tap and say it out loud"}</Body>
-          </View>
+          </View>}
           {notice ? (
             <Card style={{ backgroundColor: theme.surfaceMuted, borderWidth: 0 }}>
               <Body accessibilityLiveRegion="polite">{notice.text}</Body>
               {notice.settings ? <Button label="Open Settings" variant="secondary" onPress={() => void Linking.openSettings()} /> : null}
             </Card>
           ) : null}
-          <View style={styles.row}>
-            <View style={styles.flex}><Button label={hint ? "Hide hint" : "Show a hint"} variant="secondary" onPress={() => setHint((value) => !value)} /></View>
-            <View style={styles.flex}><Button label="Can’t speak now" variant="secondary" onPress={() => setStage("reveal")} /></View>
-          </View>
+          {quietMode ? null : <View style={styles.row}>
+            <View style={styles.flex}><Button label={hint ? "Hide hint" : "Show a hint"} variant="secondary"
+              onPress={() => { usedHint.current = true; setHint((value) => !value); }} /></View>
+            <View style={styles.flex}>
+              <Button label={card.curriculumGoalId ? "Try silently" : "Can’t speak now"} variant="secondary"
+                onPress={() => card.curriculumGoalId ? setQuietMode(true) : setStage("reveal")} />
+            </View>
+          </View>}
         </>
       ) : null}
 
@@ -294,9 +322,12 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
             ) : null}
             <Heading style={styles.answerText}>{card.target}</Heading>
           </View>
+          {card.prompt ? <Body muted style={styles.center}>{card.meaning}</Body> : null}
           {!attempt ? (
             <>
-              <Body muted style={styles.center}>Say it to yourself. How did it go?</Body>
+              <Body muted style={styles.center}>{card.prompt
+                ? "Did your answer complete the task in German?"
+                : "Say it to yourself. How did it go?"}</Body>
               <View style={styles.ratings}>
                 <RatingButton label="Forgot" fill="#FFE3DD" ink="#8A2412" onPress={() => void submit("forgot")} />
                 <RatingButton label="Almost" fill={theme.amber} ink={theme.navy} onPress={() => void submit("almost")} />
@@ -483,7 +514,8 @@ function ReviewRecap({ completed, week, onClose }: { completed: Reviewed[]; week
   const savedAny = completed.some((entry) => entry.progress);
   const days = week.filter(Boolean).length + (savedAny && !week[todayIndex] ? 1 : 0);
   const remaining = Math.max(0, WEEKLY_GOAL_DAYS - days);
-  const ups = completed.filter((entry) => entry.to > entry.from);
+  const ups = completed.filter((entry) => !entry.question.card.curriculumGoalId && entry.to > entry.from);
+  const checks = completed.filter((entry) => entry.question.card.curriculumGoalId && entry.progress?.curriculumEvidence);
   const spoken = completed.flatMap((entry) => entry.spoken ? [entry.spoken] : []);
   const words = spoken.reduce((sum, entry) => ({ matched: sum.matched + entry.matched, total: sum.total + entry.total }), { matched: 0, total: 0 });
   const unsaved = completed.filter((entry) => !entry.progress).length;
@@ -506,17 +538,23 @@ function ReviewRecap({ completed, week, onClose }: { completed: Reviewed[]; week
             <Body muted style={styles.small}>words said right on the first try</Body>
           </Card>
         ) : null}
-        <Card style={styles.stat}>
+        {checks.length ? (
+          <Card style={styles.stat}>
+            <Heading style={styles.statValue}>{checks.length}</Heading>
+            <Body muted style={styles.small}>{checks.length === 1 ? "Skill checked" : "Skills checked"}</Body>
+          </Card>
+        ) : <Card style={styles.stat}>
           <Heading style={styles.statValue}>{ups.length}</Heading>
           <Body muted style={styles.small}>{ups.length === 1 ? "phrase levelled up" : "phrases levelled up"}</Body>
-        </Card>
+        </Card>}
       </View>
       <Card style={styles.recapList}>
         {completed.map((entry, index) => {
-          const up = entry.to > entry.from;
-          const again = entry.rating !== "got-it";
+          const curriculum = entry.question.card.curriculumGoalId;
+          const up = !curriculum && entry.to > entry.from;
+          const again = (entry.progress?.lastRating ?? entry.rating) !== "got-it";
           const days = entry.progress?.intervalDays;
-          const badge = up ? `${levelName(entry.from)} → ${levelName(entry.to)}` : again ? "Practise again" : `Held at ${levelName(entry.to)}`;
+          const badge = again ? "Practise again" : curriculum ? "Got it" : up ? `${levelName(entry.from)} → ${levelName(entry.to)}` : `Held at ${levelName(entry.to)}`;
           const note = again && days ? (days === 1 ? "Back tomorrow" : `Back in ${days} days`) : entry.question.card.meaning;
           return (
             <View key={entry.question.card.id} style={[styles.recapRow, index < completed.length - 1 && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.border }]}>

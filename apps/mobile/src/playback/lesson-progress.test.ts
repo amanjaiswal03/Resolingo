@@ -3,6 +3,7 @@ import {
   capProgress,
   hasResumablePosition,
   lessonDurationLabel,
+  listenedDelta,
   mergeProgress,
   parseProgress,
   progressFromDocument,
@@ -62,6 +63,22 @@ describe("lesson progress", () => {
 
   it("lets a restart on another device win over an older position", () => {
     expect(mergeProgress({ a: at(120_000, 360_000, 5) }, { a: at(0, 360_000, 6) }).a?.positionMs).toBe(0);
+  });
+
+  it("keeps listening even when a newer bookmark rewinds or resets the position", () => {
+    const heard = { ...at(100_000, 360_000, 5), listenedMs: 40_000, legacyListenedMs: 20_000 };
+    const reset = { ...at(0, 360_000, 6), listenedMs: 10_000 };
+    expect(mergeProgress({ a: heard }, { a: reset }).a).toEqual({ ...reset, listenedMs: 40_000, legacyListenedMs: 20_000 });
+    expect(progressFromDocument(heard)).toEqual(heard);
+  });
+
+  it("counts played audio while ignoring playhead jumps and clip changes", () => {
+    const first = { positionMs: 2_000, at: 2_000, clip: 0 };
+    const continued = { positionMs: 2_300, at: 2_250, clip: 0 };
+    expect(listenedDelta(first, continued, 1.2)).toBe(300);
+    expect(listenedDelta(first, { ...continued, positionMs: 32_000 }, 1)).toBe(0);
+    expect(listenedDelta(first, { ...continued, positionMs: 1_000 }, 1)).toBe(0);
+    expect(listenedDelta(first, { ...continued, clip: 1 }, 1)).toBe(0);
   });
 
   it("drops malformed stored entries", () => {

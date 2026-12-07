@@ -1,4 +1,5 @@
 import { FinishReason, HarmBlockThreshold, HarmCategory } from "@google/genai";
+import { germanCurriculum } from "@resolingo/shared";
 import { describe, expect, it, vi } from "vitest";
 import { generateLessonContent, lessonGenerationConfig, type LessonModelClient } from "./gemini.js";
 
@@ -42,6 +43,60 @@ const input = {
 };
 
 describe("Gemini lesson generation", () => {
+  it("reviews the learner’s role, checks listening, and keeps independent assessments out of the lesson", async () => {
+    const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
+    const body = {
+      title: "Buying bread",
+      summary: "Ask for the price of a loaf.",
+      conversationSkill: "everyday",
+      listenCheck: { line: "Drei Euro.", cue: "How much was the loaf?", meaning: "Three euros." },
+      lines: [
+        { speaker: "speakerA", text: "Guten Morgen!", translation: "Good morning!" },
+        { speaker: "speakerB", text: "Was möchten Sie?", translation: "What would you like?" },
+        { speaker: "speakerA", text: goal.model.text, translation: "A loaf of bread, please." },
+        { speaker: "speakerB", text: "Drei Euro.", translation: "Three euros." },
+        { speaker: "speakerA", text: "Danke!", translation: "Thanks!" },
+      ],
+    };
+    const model = client([
+      { text: JSON.stringify(lesson("A topic outside the curriculum")) },
+      { text: JSON.stringify(body) },
+    ]);
+    const result = await generateLessonContent({
+      ...input, curriculum: goal, curriculumFocus: { mode: "reinforce", variant: 1 },
+    }, model);
+    expect(model.contents[1]).toContain(goal.model.text);
+    expect(result.conversationSkill).toBe("shop-and-pay");
+    expect(model.contents[1]).toContain("Consolidation");
+    expect(result.curriculumReview).toMatchObject({ prompt: goal.transfer.prompt, translation: goal.transfer.english });
+    expect(result.curriculumReview?.listening).toHaveLength(2);
+    expect(result.segments).toContainEqual(expect.objectContaining({ phase: "listen-check", text: "How much was the loaf?" }));
+    for (const task of result.curriculumReview?.listening ?? []) {
+      expect(result.segments.some((part) => part.text === task.text)).toBe(false);
+    }
+    expect(result.segments).toContainEqual(expect.objectContaining({ kind: "drill", text: goal.model.text, translation: goal.model.english }));
+    expect(result.segments.some((part) => part.kind === "drill" && part.speaker === "speakerB")).toBe(false);
+  });
+
+  it("uses the curriculum grammar point and validates a localized transfer prompt", async () => {
+    const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
+    const curriculumReview = { prompt: "Au marché, demande le prix du fromage.", translation: "Combien coûte le fromage ?" };
+    const body = {
+      title: "Demander un prix",
+      hook: { text: goal.model.text, translation: "Combien coûte le pain ?" },
+      examples: [{ text: "Wie viel kostet der Tee?", translation: "Combien coûte le thé ?" }],
+      goal: "Aujourd’hui, on apprend à demander un prix.",
+      notice: "Écoute comment la question commence.",
+      rule: "Les mots interrogatifs ouvrent la question. Le verbe vient ensuite.",
+      closing: "Essaie au marché.",
+    };
+    const model = client([{ text: JSON.stringify(body) }, { text: JSON.stringify({ ...body, curriculumReview }) }]);
+    const result = await generateLessonContent({ ...input, type: "grammar", nativeLanguage: "fr-FR", curriculum: goal }, model);
+    expect(result.ruleId).toBe("de-w-questions");
+    expect(result.curriculumReview).toEqual(curriculumReview);
+    expect(result.segments.some((part) => part.phase === "hook" && part.text === goal.model.text)).toBe(true);
+  });
+
   it("asks Vertex for JSON mode with medium safety filters and no response schema", () => {
     const config = lessonGenerationConfig();
     expect(config.responseMimeType).toBe("application/json");
@@ -51,7 +106,7 @@ describe("Gemini lesson generation", () => {
     }
     expect(config.systemInstruction).toContain("four or five turns");
     expect(config.systemInstruction).toContain("Never refer to earlier lessons inside the dialogue");
-    expect(config.systemInstruction).toContain("The learner practises every turn");
+    expect(config.systemInstruction).toContain("Practise all lines unless a learner role is assigned");
     expect(config.systemInstruction).toContain("Pimsleur method");
     expect(config.systemInstruction).toContain("[[lang:BCP-47]]");
     expect(config.systemInstruction).toContain("speakerNames");
@@ -91,6 +146,28 @@ describe("Gemini lesson generation", () => {
       model: "gemini-3.5-flash-lite",
       config: expect.objectContaining({ responseMimeType: "application/json" }),
     }));
+  });
+
+  it("stores only spoken single words with their own gloss and category", async () => {
+    const model = client([{ text: JSON.stringify({
+      title: "Coffee at the station",
+      topic: "Ordering a drink at the station",
+      summary: "Order a drink to go.",
+      lines: [
+        { speaker: "speakerA", text: "Guten Morgen!", translation: "Good morning!" },
+        { speaker: "speakerB", text: "Was möchten Sie?", translation: "What would you like?" },
+        { speaker: "speakerA", text: "Einen Kaffee, bitte.", translation: "A coffee, please." },
+        { speaker: "speakerB", text: "Gern.", translation: "Of course." },
+      ],
+      vocabulary: [
+        { text: "Einen Kaffee", translation: "A coffee", category: "food" },
+        { text: "Kaffee", translation: "A coffee, please.", category: "food" },
+        { text: "Kaffee", translation: "Coffee", category: "food" },
+        { text: "Kuchen", translation: "Cake", category: "food" },
+      ],
+    }) }]);
+    const result = await generateLessonContent(input, model);
+    expect(result.vocabulary).toEqual([{ text: "Kaffee", translation: "Coffee", category: "food", verifiedWord: true }]);
   });
 
   it("repairs one malformed response, then accepts the next lesson", async () => {

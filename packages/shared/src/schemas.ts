@@ -83,8 +83,28 @@ export const LessonVocabularyEntrySchema = z.object({
   text: z.string().trim().min(1).max(80),
   translation: z.string().trim().min(1).max(160),
   category: VocabularyCategorySchema.optional().catch(undefined),
+  /** Word boundaries checked with server-side segmentation. */
+  verifiedWord: z.literal(true).optional().catch(undefined),
 });
 const LessonVocabularySchema = z.array(LessonVocabularyEntrySchema).max(12).optional();
+
+const CurriculumGoalIdSchema = z.string().regex(/^de-(a1|a2|b1|b2|c1)-[a-z-]+$/).max(40);
+export const CurriculumFocusSchema = z.object({
+  mode: z.enum(["introduce", "reinforce", "apply"]),
+  variant: z.union([z.literal(0), z.literal(1)]),
+});
+export const CurriculumListeningSchema = z.object({
+  text: z.string().trim().min(5).max(240),
+  prompt: z.string().trim().min(5).max(200),
+  options: z.array(z.string().trim().min(1).max(120)).length(3)
+    .refine((options) => new Set(options.map((text) => text.toLocaleLowerCase())).size === options.length),
+  audioPath: z.string().min(1).max(280).optional(),
+});
+export const CurriculumReviewSchema = z.object({
+  prompt: z.string().trim().min(5).max(280),
+  translation: z.string().trim().min(2).max(280),
+  listening: z.array(CurriculumListeningSchema).max(2).optional(),
+});
 
 export const GeneratedLessonSchema = z.object({
   title: z.string().min(3).max(90),
@@ -92,6 +112,7 @@ export const GeneratedLessonSchema = z.object({
   conversationSkill: ConversationSkillSchema.optional(),
   /** Catalog id for a grammar lesson, so later reviews can name the rule. */
   ruleId: z.string().min(1).max(40).optional(),
+  curriculumReview: CurriculumReviewSchema.optional(),
   summary: z.string().min(5).max(280),
   speakerNames: SpeakerNamesField,
   vocabulary: LessonVocabularySchema,
@@ -150,6 +171,9 @@ export const LessonSchema = z.object({
   title: z.string().default("Preparing your lesson"),
   topic: z.string().default(""),
   ruleId: z.string().min(1).max(40).optional(),
+  curriculumGoalId: CurriculumGoalIdSchema.optional(),
+  curriculumFocus: CurriculumFocusSchema.optional(),
+  curriculumReview: CurriculumReviewSchema.optional(),
   /** Set when the lesson was built from a saved "How would you say?" phrase. */
   phraseId: z.string().min(1).max(40).optional(),
   /** Set when the lesson was started from the lesson of the day or is the welcome lesson. */
@@ -180,6 +204,7 @@ export const InitializeProfileRequestSchema = UserProfileSchema.omit({
 export const CreateDailyLessonRequestSchema = z.object({
   type: z.enum(["conversation", "grammar"]),
   idempotencyKey: z.string().uuid(),
+  curriculumGoalId: CurriculumGoalIdSchema.optional(),
   /** Start today's lesson of the day. The server uses the planned type and topic. */
   lessonOfTheDay: z.literal(true).optional(),
 });
