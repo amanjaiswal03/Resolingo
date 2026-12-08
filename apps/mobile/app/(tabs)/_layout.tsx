@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { TabIcon, TabPressButton } from "@/components/TabIcon";
 import { LessonCreationProvider } from "@/home/LessonCreationProvider";
+import { CloseOtherLanguagePlayer } from "@/lessons/CloseOtherLanguagePlayer";
 import { LessonDeleteProvider } from "@/lessons/delete-lesson";
 import { tabBarBottomPadding, tabBarHeight } from "@/playback/PlaybackProvider";
 import { useSession } from "@/session/SessionProvider";
@@ -37,6 +38,7 @@ export default function TabsLayout() {
   return (
     <LessonDeleteProvider>
     <LessonCreationProvider key={user.uid}>
+    <CloseOtherLanguagePlayer />
     <Tabs
       screenLayout={({ children }) => <TabReveal>{children}</TabReveal>}
       screenOptions={{

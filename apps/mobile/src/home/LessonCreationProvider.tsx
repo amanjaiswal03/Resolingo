@@ -12,7 +12,7 @@ import { useSession } from "@/session/SessionProvider";
 import { countsTowardCap, dailyCapBlocksStart, lessonsReadyToday } from "./daily-quota";
 import { newLessonsLeftLabel, type DailyLessonType, type PendingTodayLesson } from "./today-hero";
 
-type PendingCreation = PendingTodayLesson & { requestId: string };
+type PendingCreation = PendingTodayLesson & { requestId: string; targetLanguage?: string | undefined };
 type LessonCreation = {
   today: string;
   capReached: boolean;
@@ -26,7 +26,8 @@ const Context = createContext<LessonCreation | null>(null);
 
 export function LessonCreationProvider({ children }: PropsWithChildren) {
   const { user, profile } = useSession();
-  const { lessons, heldReadyDates } = useLessonList();
+  // The daily limit and the one-at-a-time rule count lessons in every language.
+  const { allLessons: lessons, heldReadyDates } = useLessonList();
   const timezone = profile?.timezone;
   const uid = user?.uid;
   const [calendar, setCalendar] = useState<{ timezone: string; date: string } | null>(null);
@@ -90,7 +91,7 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
   const start = (type: DailyLessonType, curriculumGoalId?: string) => {
     if (!uid || !today || requesting.current || pendingRef.current?.date === today || active || capReached) return false;
     const requestId = randomUUID();
-    const next = { requestId, lessonId: requestId, date: today, type };
+    const next = { requestId, lessonId: requestId, date: today, type, targetLanguage: profile?.targetLanguage };
     requesting.current = true;
     savePending(next);
     void (async () => {
@@ -113,7 +114,9 @@ export function LessonCreationProvider({ children }: PropsWithChildren) {
     return true;
   };
 
-  return <Context.Provider value={{ today, capReached, busy, availability, pending, start }}>{children}</Context.Provider>;
+  // A lesson requested in another language keeps preparing, but only shows once the learner switches back.
+  const shownPending = pending && (!pending.targetLanguage || pending.targetLanguage === profile?.targetLanguage) ? pending : null;
+  return <Context.Provider value={{ today, capReached, busy, availability, pending: shownPending, start }}>{children}</Context.Provider>;
 }
 
 export function useLessonCreation() {

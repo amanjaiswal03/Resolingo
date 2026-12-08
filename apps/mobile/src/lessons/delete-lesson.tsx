@@ -6,6 +6,8 @@ import type { Lesson } from "@resolingo/shared";
 import { lessonCanBeDeleted } from "@resolingo/shared";
 import { Body } from "@/components/Typography";
 import { useLessons } from "@/hooks/useLessons";
+import { useSession } from "@/session/SessionProvider";
+import { lessonsInTargetLanguage } from "./language-filter";
 import { api } from "@/services/api";
 import { report } from "@/services/telemetry";
 import { useTheme } from "@/theme/tokens";
@@ -155,10 +157,18 @@ function useDeleteContext(): DeleteContextValue {
   return value;
 }
 
+/**
+ * The learner's lessons in the language they are studying now. Lessons in other
+ * languages stay stored and come back when the learner switches back.
+ * `allLessons` keeps every language, for limits that count across languages.
+ */
 export function useLessonList() {
+  const { profile, error: profileError } = useSession();
   const { lessons: source, loading, error, retry, hiddenIds, heldReadyDates, closeOpenRow } = useDeleteContext();
-  const lessons = source.filter((lesson) => !hiddenIds.has(lesson.id));
-  return { lessons, loading, error, retry, heldReadyDates, closeOpenRow };
+  const targetLanguage = profile?.targetLanguage;
+  const allLessons = useMemo(() => source.filter((lesson) => !hiddenIds.has(lesson.id)), [hiddenIds, source]);
+  const lessons = useMemo(() => lessonsInTargetLanguage(allLessons, targetLanguage), [allLessons, targetLanguage]);
+  return { lessons, allLessons, loading: loading || (!profile && !profileError), error, retry, heldReadyDates, closeOpenRow };
 }
 
 export function useLessonDelete() {
