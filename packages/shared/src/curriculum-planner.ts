@@ -13,8 +13,28 @@ export type CurriculumLessonEvidence = {
   completed: boolean;
   createdAt: number;
   variant?: 0 | 1 | undefined;
+  situation?: string | undefined;
   listeningFraction?: number;
 };
+
+export type CurriculumStretch = "near" | "new" | "far";
+
+/**
+ * The first lesson on a goal uses the goal's own scene. After that the lesson builder invents a new
+ * situation every time, told which ones came before. How far it moves depends on the learner's
+ * strength: a struggling learner stays near familiar ground with new things and people, a learner
+ * who is still building gets a new everyday situation, and one using the goal independently is
+ * stretched to a far one. Grammar and conversation lessons share the history.
+ */
+export function situationPlan(goalId: string, lessons: readonly CurriculumLessonEvidence[], strength: {
+  mode: CurriculumMode; struggling: boolean;
+}): { stretch?: CurriculumStretch; earlier: string[] } {
+  const history = lessons.filter((lesson) => lesson.goalId === goalId).sort((a, b) => b.createdAt - a.createdAt);
+  const earlier = [...new Set(history.flatMap((lesson) => lesson.situation ? [lesson.situation] : []))].slice(0, 6);
+  if (history.length === 0) return { earlier };
+  const stretch: CurriculumStretch = strength.struggling ? "near" : strength.mode === "apply" ? "far" : "new";
+  return { stretch, earlier };
+}
 
 /** Give learners language they can reuse before introducing a denser version of the task. */
 const buildsOn: Readonly<Record<string, readonly string[]>> = {
@@ -49,7 +69,7 @@ export function planCurriculumLesson(input: {
   seed: string;
   now: number;
   goalId?: string;
-}): { goal: CurriculumGoal; mode: CurriculumMode; variant: 0 | 1 } {
+}): { goal: CurriculumGoal; mode: CurriculumMode; stretch?: CurriculumStretch; earlier: string[] } {
   const { language, level, type, lessons, signals, seed, now } = input;
   const goals = curriculumGoals(language, level);
   const abilities = curriculumAbilities(language, level);
@@ -84,13 +104,9 @@ export function planCurriculumLesson(input: {
       + (due ? struggling ? 10 : 3 : 0) - (unplayed ? 7 : 0) - repetition - foundationGap * 3
       + randomFrom(`${seed}:${goal.id}`) * 3;
     const mode: CurriculumMode = !practised && !paired && !struggling ? "introduce" : independent && !struggling ? "apply" : "reinforce";
-    const baseline = randomFrom(`${seed}:${goal.id}:scene`) < 0.5 ? 0 : 1;
-    const lastVariant = matching.filter((lesson) => lesson.type === type)
-      .sort((a, b) => b.createdAt - a.createdAt)[0]?.variant;
-    const variant: 0 | 1 = lastVariant === undefined ? baseline : lastVariant === 0 ? 1 : 0;
-    return { goal, mode, variant, score };
+    return { goal, mode, struggling, score };
   });
   const selected = candidates.find(({ goal }) => goal.id === input.goalId)
     ?? candidates.reduce((best, candidate) => candidate.score > best.score ? candidate : best);
-  return { goal: selected.goal, mode: selected.mode, variant: selected.variant };
+  return { goal: selected.goal, mode: selected.mode, ...situationPlan(selected.goal.id, lessons, selected) };
 }

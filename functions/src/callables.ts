@@ -246,7 +246,11 @@ export async function startDailyLesson(
       ...(pick ? { plan: planFromPick(pick) } : {}),
       ...(curriculum ? {
         curriculumGoalId: curriculum.goal.id,
-        curriculumFocus: { mode: curriculum.mode, variant: curriculum.variant },
+        curriculumFocus: {
+          mode: curriculum.mode,
+          ...(curriculum.stretch ? { stretch: curriculum.stretch } : {}),
+          ...(curriculum.earlier.length ? { earlier: curriculum.earlier } : {}),
+        },
         level, targetLanguage, nativeLanguage,
       } : {}),
       createdAt: FieldValue.serverTimestamp(),

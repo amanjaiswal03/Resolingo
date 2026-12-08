@@ -78,6 +78,49 @@ describe("Gemini lesson generation", () => {
     expect(result.segments.some((part) => part.kind === "drill" && part.speaker === "speakerB")).toBe(false);
   });
 
+  it("lets the builder invent a new situation after the first lesson, sized to the learner's strength", async () => {
+    const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
+    const line = "Wie viel kosten die Äpfel?";
+    const situation = "A market stall, asking the vendor what apples cost.";
+    const body = {
+      title: "Am Markt",
+      summary: "Ask what apples cost at a market stall.",
+      situation,
+      conversationSkill: "everyday",
+      listenCheck: { line: "Zwei Euro das Kilo.", cue: "How much is a kilo?", meaning: "Two euros." },
+      lines: [
+        { speaker: "speakerA", text: "Guten Tag!", translation: "Hello!" },
+        { speaker: "speakerB", text: "Was darf es sein?", translation: "What can I get you?" },
+        { speaker: "speakerA", text: line, translation: "How much are the apples?" },
+        { speaker: "speakerB", text: "Zwei Euro das Kilo.", translation: "Two euros a kilo." },
+        { speaker: "speakerA", text: "Danke!", translation: "Thanks!" },
+      ],
+    };
+    const earlier = "A kiosk at the station, asking about a newspaper.";
+    const model = client([{ text: JSON.stringify(body) }]);
+    const result = await generateLessonContent({
+      ...input, curriculum: goal, curriculumFocus: { mode: "apply", stretch: "far", earlier: [earlier] },
+    }, model);
+    expect(model.contents).toHaveLength(1);
+    expect(model.contents[0]).toContain("Invent the situation yourself");
+    expect(model.contents[0]).toContain("less expected place");
+    expect(model.contents[0]).toContain(`Earlier lessons on this objective were set in: ${goal.scene}; ${earlier}`);
+    expect(model.contents[0]).toContain("Do not copy it");
+    expect(model.contents[0]).not.toContain("must appear verbatim");
+    expect(result.situation).toBe(situation);
+    expect(result.segments).toContainEqual(expect.objectContaining({ kind: "drill", text: line }));
+    expect(result.segments.some((part) => part.text === goal.model.text)).toBe(false);
+  });
+
+  it("keeps a struggling learner near familiar ground", async () => {
+    const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
+    const model = client([{ text: "{}" }, { text: "{}" }]);
+    await expect(generateLessonContent({
+      ...input, curriculum: goal, curriculumFocus: { mode: "reinforce", stretch: "near" },
+    }, model)).rejects.toThrow();
+    expect(model.contents[0]).toContain("change only the objects, the people, and the numbers");
+  });
+
   it("uses the curriculum grammar point and validates a localized transfer prompt", async () => {
     const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
     const curriculumReview = { prompt: "Au marché, demande le prix du fromage.", translation: "Combien coûte le fromage ?" };

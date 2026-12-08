@@ -21,7 +21,7 @@ export async function planCurriculum(transaction: Transaction, input: {
   const { uid, nativeLanguage, targetLanguage, level } = input;
   const goalIds = curriculumGoals(targetLanguage, level).map((goal) => goal.id);
   const recent = db.collection(`users/${uid}/lessons`).where("curriculumGoalId", "in", goalIds)
-    .select("curriculumGoalId", "curriculumFocus", "nativeLanguage", "targetLanguage", "level", "status", "completed", "type", "createdAt");
+    .select("curriculumGoalId", "curriculumFocus", "nativeLanguage", "targetLanguage", "level", "status", "completed", "type", "createdAt", "curriculumSituation");
   const checks = db.collection(`users/${uid}/skillReviews/${nativeLanguage}_${targetLanguage}/items`);
   const reads = goalIds.flatMap((goalId) => checkKinds.map((kind) =>
     ({ goalId, kind, ref: checks.doc(curriculumCheckId(goalId, nativeLanguage, targetLanguage, kind)) })));
@@ -41,6 +41,8 @@ export async function planCurriculum(transaction: Transaction, input: {
       listeningFraction: lessonListeningFraction(playbacks.get(document.id), data.completed === true),
       createdAt: typeof data.createdAt?.toMillis === "function" ? data.createdAt.toMillis() : 0,
       variant: CurriculumFocusSchema.safeParse(data.curriculumFocus).data?.variant,
+      situation: typeof data.curriculumSituation === "string" && data.curriculumSituation.trim()
+        ? data.curriculumSituation.trim().slice(0, 200) : undefined,
     }];
   });
   const signals: GoalSignals = {};

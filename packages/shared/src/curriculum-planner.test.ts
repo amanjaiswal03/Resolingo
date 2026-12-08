@@ -3,7 +3,7 @@ import { recordCurriculumEvidence } from "./curriculum-evidence.js";
 import { germanAbilities } from "./german-abilities.js";
 import { germanCurriculum } from "./german-curriculum.js";
 import { germanListening } from "./german-listening.js";
-import { planGermanLesson, type CurriculumLessonEvidence } from "./curriculum-planner.js";
+import { planGermanLesson, situationPlan, type CurriculumLessonEvidence } from "./curriculum-planner.js";
 
 const DAY = 86_400_000;
 const now = 30 * DAY;
@@ -42,8 +42,25 @@ describe("adaptive German lessons", () => {
     const signals = { [goalId]: { transfer: { lastRating: "forgot", reviewedAt: now - DAY, dueAt: now - 1 } } } as const;
     const plan = planGermanLesson({ ...request, lessons, signals });
     expect(plan.goal.id).toBe(goalId);
-    expect(plan.variant).toBe(0);
+    expect(plan.stretch).toBe("near");
     expect(plan.mode).toBe("reinforce");
+  });
+
+  it("starts a goal in its own scene, then lets the builder invent new situations sized to the learner's strength", () => {
+    const goalId = "de-a1-price";
+    expect(situationPlan(goalId, [], { mode: "introduce", struggling: false })).toEqual({ earlier: [] });
+    const lessons: CurriculumLessonEvidence[] = [
+      { goalId, type: "conversation", completed: true, createdAt: 1 },
+      { goalId, type: "grammar", completed: true, createdAt: 2, situation: "A market stall, asking a vendor about apples." },
+      { goalId, type: "conversation", completed: true, createdAt: 3, situation: "A kiosk, asking a clerk about a newspaper." },
+      { goalId: "de-a1-order", type: "conversation", completed: true, createdAt: 4, situation: "A café." },
+    ];
+    expect(situationPlan(goalId, lessons, { mode: "reinforce", struggling: true })).toEqual({
+      stretch: "near",
+      earlier: ["A kiosk, asking a clerk about a newspaper.", "A market stall, asking a vendor about apples."],
+    });
+    expect(situationPlan(goalId, lessons, { mode: "reinforce", struggling: false }).stretch).toBe("new");
+    expect(situationPlan(goalId, lessons, { mode: "apply", struggling: false }).stretch).toBe("far");
   });
 
   it("keeps every essential ability backed by its level and authored listening variants", () => {
