@@ -1,8 +1,11 @@
 import type { LanguageCurriculumSource } from "../curriculum-source.js";
+import { arabic } from "./ar.js";
 import { danish } from "./da.js";
 import { english } from "./en.js";
 import { spanish } from "./es.js";
+import { filipino } from "./fil.js";
 import { french } from "./fr.js";
+import { hindi } from "./hi.js";
 import { indonesian } from "./id.js";
 import { italian } from "./it.js";
 import { japanese } from "./ja.js";
@@ -36,4 +39,7 @@ export const curriculumSources: readonly LanguageCurriculumSource[] = [
   indonesian,
   malay,
   vietnamese,
+  filipino,
+  hindi,
+  arabic,
 ];
