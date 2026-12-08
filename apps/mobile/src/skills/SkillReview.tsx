@@ -18,6 +18,8 @@ import { recordSkillReview } from "./progress";
 import { AudioGlyph } from "./AudioGlyph";
 import { prefetchPhraseAudio } from "./phrase-audio-cache";
 import { useExampleAudio } from "./use-example-audio";
+import { useFeedbackSound } from "./use-feedback-sound";
+import { feedbackSoundForChoice, feedbackSoundForSpoken, type FeedbackSound } from "./feedback-sound";
 import { useSpeechAnswer, type SpeechAnswer } from "./use-speech-answer";
 
 export type SkillSession = { id: string; title: string; questions: ReviewQuestion[]; before: ProgressByCard };
@@ -50,7 +52,14 @@ export function SkillReviewContent({ session, uid, pair, week, onClose, onSaved 
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [completed, setCompleted] = useState<Reviewed[]>([]);
-  const audio = useExampleAudio();
+  const example = useExampleAudio();
+  const feedback = useFeedbackSound();
+  // Any example clip or recording first silences the last answer's sound, which also counts as a pause for the recorder.
+  const audio: typeof example = {
+    ...example,
+    play: (path) => { feedback.stop(); return example.play(path); },
+    stop: () => { feedback.stop(); example.stop(); },
+  };
   // One recorder for the whole review. A fresh recorder for every question is what Say avoids too.
   const speech = useSpeechAnswer({ trackMisses: true });
   const question = session.questions[completed.length];
@@ -90,6 +99,7 @@ export function SkillReviewContent({ session, uid, pair, week, onClose, onSaved 
             pair={pair}
             audio={audio}
             speech={speech}
+            feedback={feedback}
             save={async (attempt) => {
               const updated = await recordSkillReview(uid, pair, question.card, { ...attempt, mode: question.mode });
               onSaved(question.card.id, updated);
@@ -112,13 +122,14 @@ function autoRating(result: Result, tries: number): ReviewRating {
   return result.level === "close" ? "almost" : "forgot";
 }
 
-function QuestionCard({ question, from, last, pair, audio, speech, save, onNext }: {
+function QuestionCard({ question, from, last, pair, audio, speech, feedback, save, onNext }: {
   question: ReviewQuestion;
   from: MasteryLevel;
   last: boolean;
   pair: LanguagePair;
   audio: ReturnType<typeof useExampleAudio>;
   speech: ReturnType<typeof useSpeechAnswer>;
+  feedback: { play: (sound: FeedbackSound) => void };
   save: (attempt: Attempt) => Promise<ReviewProgress>;
   onNext: (reviewed: Reviewed) => void;
 }) {
@@ -184,6 +195,7 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
         setTries(tries + 1);
         setResult(next);
         setStage("result");
+        feedback.play(feedbackSoundForSpoken(next.level));
         // A match is final, so save it right away. Anything else waits for a retry or a self-rating.
         if (next.level === "matched") void submit(autoRating(next, tries + 1), spoken);
         return;
@@ -195,6 +207,12 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
     });
   };
 
+
+  // A picked meaning sounds right or wrong straight away, like a spoken answer.
+  const pickedRight = choice === null ? null : choice === card.meaning;
+  useEffect(() => {
+    if (pickedRight !== null) feedback.play(feedbackSoundForChoice(pickedRight));
+  }, [pickedRight]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const retry = () => {
     setResult(null);

@@ -277,6 +277,9 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
   private var feed: (level: AnswerAudioLevel, recording: SpokenClip?, request: SFSpeechAudioBufferRecognitionRequest)?
   private var interrupted = false
   private var feedbackAudio: AVAudioPlayer?
+  /// The short correct, close or try-again chime that plays before the spoken feedback.
+  private var chimeAudio: AVAudioPlayer?
+  private var chimeVerdict: String?
   private var feedbackClips: [String: [Data]] = [:]
   private var feedbackVariant = 0
   private struct FeedbackBreak {
@@ -968,7 +971,20 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
     onFeedback?(true)
   }
 
+  /// Chime first, like a Skills review, then the spoken line.
   private func playFeedback(_ verdict: String) {
+    guard feedbackBreak != nil else { return }
+    if let chime = try? AVAudioPlayer(data: Self.chimeAudio(for: verdict)) {
+      chimeAudio = chime
+      chimeVerdict = verdict
+      chime.delegate = self
+      if chime.play() { return }
+      chimeAudio = nil
+    }
+    playFeedbackLine(verdict)
+  }
+
+  private func playFeedbackLine(_ verdict: String) {
     guard let feedbackBreak, let clips = feedbackClips[verdict],
           let audio = try? AVAudioPlayer(data: clips[feedbackVariant % clips.count]), audio.duration <= 6 else {
       endFeedback(resume: true)
@@ -983,11 +999,19 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
   }
 
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    if chimeAudio === player { finishChime() }
     if feedbackAudio === player { endFeedback(resume: true) }
   }
 
   func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+    if chimeAudio === player { finishChime() }
     if feedbackAudio === player { endFeedback(resume: true) }
+  }
+
+  private func finishChime() {
+    chimeAudio = nil
+    guard feedbackBreak != nil, let verdict = chimeVerdict else { return }
+    playFeedbackLine(verdict)
   }
 
   private func endFeedback(resume: Bool) {
@@ -996,6 +1020,9 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
     feedbackSpoken = false
     feedbackAudio?.stop()
     feedbackAudio = nil
+    chimeAudio?.stop()
+    chimeAudio = nil
+    chimeVerdict = nil
     previousTime = nil
     previousUptime = nil
     onFeedback?(false)
@@ -1031,6 +1058,51 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
 
   private func stopIfFinished() {
     if reachedEnd && finishing.isEmpty { stop(announce: true) }
+  }
+
+  /// Same notes as apps/mobile/scripts/make-feedback-sounds.py, the Skills review sounds.
+  private static func chimeAudio(for verdict: String) -> Data {
+    switch verdict {
+    case "recalled": return chime([(784.0, 0.0, 0.22), (1174.7, 0.09, 0.32)], peak: 0.32)
+    case "compare": return chime([(659.3, 0.0, 0.18), (659.3, 0.12, 0.26)], peak: 0.28)
+    default: return chime([(392.0, 0.0, 0.2), (311.1, 0.11, 0.3)], peak: 0.3)
+    }
+  }
+
+  private static func chime(_ notes: [(frequency: Double, start: Double, length: Double)], peak: Double) -> Data {
+    let rate = 44_100
+    let total = notes.map { $0.start + $0.length }.max() ?? 0
+    var samples = [Double](repeating: 0, count: Int((total + 0.02) * Double(rate)))
+    for note in notes {
+      let first = Int(note.start * Double(rate))
+      let count = Int(note.length * Double(rate))
+      for index in 0..<count where first + index < samples.count {
+        let time = Double(index) / Double(rate)
+        let attack = min(1, time / 0.006)
+        let decay = exp(-time * 9)
+        let fade = min(1, Double(count - index) / (0.02 * Double(rate)))
+        let tone = sin(2 * Double.pi * note.frequency * time) + 0.18 * sin(4 * Double.pi * note.frequency * time)
+        samples[first + index] += tone * attack * decay * fade
+      }
+    }
+    let top = max(samples.map(abs).max() ?? 1, 0.000_1)
+    var data = Data("RIFF".utf8)
+    func append<T: FixedWidthInteger>(_ value: T) {
+      withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+    }
+    append(UInt32(36 + samples.count * 2))
+    data.append(Data("WAVEfmt ".utf8))
+    append(UInt32(16))
+    append(UInt16(1))
+    append(UInt16(1))
+    append(UInt32(rate))
+    append(UInt32(rate * 2))
+    append(UInt16(2))
+    append(UInt16(16))
+    data.append(Data("data".utf8))
+    append(UInt32(samples.count * 2))
+    for sample in samples { append(Int16(sample / top * peak * 32_767)) }
+    return data
   }
 
   private static func cueAudio() -> Data {
