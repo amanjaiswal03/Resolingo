@@ -1,7 +1,7 @@
 import { Image } from "react-native";
 import { collection, doc, increment, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where, type FirebaseFirestoreTypes } from "@react-native-firebase/firestore";
 import { getDownloadURL, ref } from "@react-native-firebase/storage";
-import { CurriculumReviewSchema, displayLessonSegment, germanCurriculum, visibleLessonText, LessonSchema, type CefrLevel, type Lesson, type UserProfile } from "@resolingo/shared";
+import { CurriculumReviewSchema, curriculumGoals, displayLessonSegment, visibleLessonText, LessonSchema, type CefrLevel, type Lesson, type UserProfile } from "@resolingo/shared";
 import { firestore, storage } from "./firebase";
 import { onServerDocSnapshot, onServerQuerySnapshot } from "./server-snapshot";
 
@@ -111,15 +111,19 @@ export function subscribeCompletedLessons(
 export type CurriculumLesson = Pick<Lesson, "id" | "type" | "completed" | "createdAt" | "updatedAt" | "curriculumReview"> & { goalId: string };
 
 export function subscribeCurriculumLessons(
-  uid: string, nativeLanguage: UserProfile["nativeLanguage"], level: CefrLevel,
+  uid: string, nativeLanguage: UserProfile["nativeLanguage"], targetLanguage: UserProfile["targetLanguage"], level: CefrLevel,
   receive: (lessons: CurriculumLesson[]) => void, onError: (error: Error) => void,
 ): () => void {
-  const goals = germanCurriculum[level].map(({ id }) => id);
+  const goals = curriculumGoals(targetLanguage, level).map(({ id }) => id);
+  if (!goals.length) {
+    receive([]);
+    return () => undefined;
+  }
   const lessons = query(collection(firestore, "users", uid, "lessons"), where("curriculumGoalId", "in", goals));
   return onServerQuerySnapshot(lessons, (snapshot) => {
     receive(snapshot.docs.flatMap((document) => {
       const data = document.data();
-      if (data.nativeLanguage !== nativeLanguage || data.targetLanguage !== "de-DE" || data.status !== "ready" ||
+      if (data.nativeLanguage !== nativeLanguage || data.targetLanguage !== targetLanguage || data.status !== "ready" ||
           (data.type !== "conversation" && data.type !== "grammar")) return [];
       const review = CurriculumReviewSchema.safeParse(data.curriculumReview);
       return [{

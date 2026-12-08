@@ -1,4 +1,4 @@
-type ListeningTask = { text: string; prompt: string; options: [string, string, string] };
+export type ListeningTask = { text: string; prompt: string; options: [string, string, string] };
 
 function task(text: string, prompt: string, answer: string, other: string, distractor: string): ListeningTask {
   return { text, prompt, options: [answer, other, distractor] };

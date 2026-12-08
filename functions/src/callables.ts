@@ -7,7 +7,8 @@ import {
   CreateDailyLessonRequestSchema,
   CreatePhraseLessonRequestSchema,
   DailyPickSchema,
-  germanGoalById,
+  curriculumGoalById,
+  hasCurriculum,
   type DailyPick,
   planFromPick,
   InitializeProfileRequestSchema,
@@ -182,9 +183,10 @@ export async function startDailyLesson(
     const type = pick?.type ?? input.type;
     const level = CefrLevelSchema.parse(profile.level);
     const nativeLanguage = LanguageIdSchema.parse(profile.nativeLanguage);
-    const german = profile.targetLanguage === "de-DE" && !pick;
-    const requestedGoal = germanGoalById(input.curriculumGoalId, level);
-    if (input.curriculumGoalId && (!german || !requestedGoal)) {
+    const targetLanguage = LanguageIdSchema.safeParse(profile.targetLanguage).data;
+    const leveled = hasCurriculum(targetLanguage) && !pick;
+    const requestedGoal = targetLanguage ? curriculumGoalById(targetLanguage, input.curriculumGoalId, level) : undefined;
+    if (input.curriculumGoalId && (!leveled || !requestedGoal)) {
       throw new HttpsError("failed-precondition", "This goal belongs to another learning level. Refresh Skills and try again.");
     }
     const stale = await inspectActiveLesson(transaction, uid, profile.activeLessonId, nowMs);
@@ -193,8 +195,8 @@ export async function startDailyLesson(
     const staleUsage = stale?.quotaDate && stale.quotaDate !== quotaDate
       ? await transaction.get(db.doc(`users/${uid}/dailyUsage/${stale.quotaDate}`))
       : null;
-    const curriculum = german ? await planCurriculum(transaction, {
-      uid, nativeLanguage, level, type, seed: lessonId, now: nowMs,
+    const curriculum = leveled && targetLanguage ? await planCurriculum(transaction, {
+      uid, nativeLanguage, targetLanguage, level, type, seed: lessonId, now: nowMs,
       ...(requestedGoal ? { goalId: requestedGoal.id } : {}),
     }) : undefined;
     if (stale) {
@@ -245,7 +247,7 @@ export async function startDailyLesson(
       ...(curriculum ? {
         curriculumGoalId: curriculum.goal.id,
         curriculumFocus: { mode: curriculum.mode, variant: curriculum.variant },
-        level, targetLanguage: "de-DE", nativeLanguage,
+        level, targetLanguage, nativeLanguage,
       } : {}),
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),

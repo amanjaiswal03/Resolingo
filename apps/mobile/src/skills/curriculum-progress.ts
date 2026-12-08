@@ -1,4 +1,4 @@
-import { curriculumCheckId, curriculumLevels, germanCurriculum, germanReadiness, isEnglish, lessonListeningFraction, LESSON_REVIEW_LISTENING_FRACTION, type CefrLevel, type CurriculumCheckKind, type GoalSignals } from "@resolingo/shared";
+import { curriculumCheckId, curriculumGoals, curriculumLevels, curriculumReadiness, isEnglish, lessonListeningFraction, LESSON_REVIEW_LISTENING_FRACTION, type CefrLevel, type CurriculumCheckKind, type GoalSignals } from "@resolingo/shared";
 import type { ProgressMap } from "@/playback/lesson-progress";
 import type { CurriculumLesson } from "@/services/lessons";
 import { curriculumReviewCard, reviewIsDue, type LanguagePair, type ProgressByCard, type SkillCard } from "./model";
@@ -7,7 +7,7 @@ const ONE_DAY_MS = 86_400_000;
 
 export type CurriculumMilestone = { id: string; label: string; level: CefrLevel; reachedAt: number };
 
-function earnedMilestones(level: CefrLevel, abilities: ReturnType<typeof germanReadiness>["abilities"], signals: GoalSignals): CurriculumMilestone[] {
+function earnedMilestones(level: CefrLevel, abilities: ReturnType<typeof curriculumReadiness>["abilities"], signals: GoalSignals): CurriculumMilestone[] {
   return abilities.filter((ability) => ability.demonstrated).map((ability) => {
     // The milestone is earned when its last required check is first passed.
     const firstPasses = ability.checks.map((kind) => Math.min(...ability.goals.flatMap((id) =>
@@ -21,7 +21,7 @@ export function curriculumProgress(level: CefrLevel, pair: LanguagePair, lessons
   const nextLevel: CefrLevel | undefined = curriculumLevels[levelIndex + 1];
   const checkId = (goalId: string, kind: CurriculumCheckKind) =>
     curriculumCheckId(goalId, pair.nativeLanguage, pair.targetLanguage, kind);
-  const signalsForLevel = (target: CefrLevel) => Object.fromEntries(germanCurriculum[target].map(({ id }) => {
+  const signalsForLevel = (target: CefrLevel) => Object.fromEntries(curriculumGoals(pair.targetLanguage, target).map(({ id }) => {
     const listen = reviews[checkId(id, "listen")];
     const transfer = reviews[checkId(id, "transfer")];
     return [id, { ...(listen ? { listen } : {}), ...(transfer ? { transfer } : {}) }] as const;
@@ -38,7 +38,7 @@ export function curriculumProgress(level: CefrLevel, pair: LanguagePair, lessons
   const candidates: SkillCard[] = [];
   let scheduledChecks = 0;
 
-  for (const goal of germanCurriculum[level]) {
+  for (const goal of curriculumGoals(pair.targetLanguage, level)) {
     const usable = practice.filter(({ lesson, fraction }) => lesson.goalId === goal.id && fraction >= LESSON_REVIEW_LISTENING_FRACTION)
       .map(({ lesson }) => lesson);
     if (!usable.length) continue;
@@ -67,7 +67,7 @@ export function curriculumProgress(level: CefrLevel, pair: LanguagePair, lessons
     }
   }
 
-  const readiness = germanReadiness(level, signals);
+  const readiness = curriculumReadiness(pair.targetLanguage, level, signals);
   const abilityForCheck = (card: SkillCard) => {
     const kind = card.listeningOptions ? "listen" : "transfer";
     const goalId = card.curriculumGoalId;
@@ -87,7 +87,7 @@ export function curriculumProgress(level: CefrLevel, pair: LanguagePair, lessons
   const second = sorted.find((card) => card.curriculumGoalId !== first?.curriculumGoalId) ?? sorted[1];
   const priorMilestones = curriculumLevels.slice(0, levelIndex).flatMap((earlierLevel) => {
     const earlierSignals = signalsForLevel(earlierLevel);
-    return earnedMilestones(earlierLevel, germanReadiness(earlierLevel, earlierSignals).abilities, earlierSignals);
+    return earnedMilestones(earlierLevel, curriculumReadiness(pair.targetLanguage, earlierLevel, earlierSignals).abilities, earlierSignals);
   });
   const milestones = [...earnedMilestones(level, readiness.abilities, signals), ...priorMilestones]
     .sort((a, b) => b.reachedAt - a.reachedAt);

@@ -1,4 +1,4 @@
-import type { ConversationSkill } from "@resolingo/shared";
+import { grammarTopicArea, type ConversationSkill } from "@resolingo/shared";
 
 export const grammarGoals = {
   sentences: "Build clear sentences",
@@ -56,7 +56,8 @@ export const grammarRules: Record<GrammarGoal, readonly string[]> = {
 };
 
 export function grammarGoal(ruleId: string): GrammarGoal {
-  return (Object.keys(grammarRules) as GrammarGoal[]).find((goal) => grammarRules[goal].includes(ruleId)) ?? "sentences";
+  return (Object.keys(grammarRules) as GrammarGoal[]).find((goal) => grammarRules[goal].includes(ruleId))
+    ?? grammarTopicArea(ruleId) ?? "sentences";
 }
 
 // Earlier lessons lack a goal tag. Use clear cues and keep uncertain material

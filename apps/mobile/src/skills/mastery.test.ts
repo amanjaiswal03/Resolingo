@@ -1,4 +1,4 @@
-import { grammarTopics, type CefrLevel, type Lesson, type LanguageId } from "@resolingo/shared";
+import { grammarTopicArea, grammarTopics, languageIds, type CefrLevel, type Lesson, type LanguageId } from "@resolingo/shared";
 import { describe, expect, it } from "vitest";
 import { grammarRules } from "./goals";
 import { lessonCredits } from "./lesson-credits";
@@ -129,9 +129,8 @@ describe("grammar goals", () => {
   it("files every catalog topic under a goal", () => {
     const mapped = new Set(Object.values(grammarRules).flat());
     const levels: CefrLevel[] = ["A1", "A2", "B1", "B2", "C1"];
-    const languages: LanguageId[] = ["de-DE", "es-ES", "fr-FR", "it-IT"];
-    const missing = languages.flatMap((language) => levels.flatMap((level) => grammarTopics(language, level)))
-      .map((topic) => topic.id).filter((topicId) => !mapped.has(topicId));
+    const missing = languageIds.flatMap((language) => levels.flatMap((level) => grammarTopics(language, level)))
+      .map((topic) => topic.id).filter((topicId) => !mapped.has(topicId) && !grammarTopicArea(topicId));
     expect([...new Set(missing)]).toEqual([]);
   });
 });

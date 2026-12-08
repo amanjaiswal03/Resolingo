@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { languageById, type CefrLevel } from "@resolingo/shared";
+import { hasCurriculum, languageById, type CefrLevel } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
@@ -65,7 +65,7 @@ function SkillsScreen({ uid, nativeLanguage, targetLanguage, level }: LanguagePa
   } = useSkillsLibrary(uid, { nativeLanguage, targetLanguage }, level);
   const [sheet, setSheet] = useState<SkillsSheet | null>(null);
   const [sheetVisible, setSheetVisible] = useState(false);
-  const hasPath = targetLanguage === "de-DE";
+  const hasPath = hasCurriculum(targetLanguage);
   const checks = curriculum?.checks ?? [];
   const hasReview = skills.cards.length > 0 || checks.length > 0;
   const hasScheduledChecks = Boolean(curriculum?.scheduledChecks);

@@ -4,6 +4,8 @@ export * from "./conversation-skills.js";
 export * from "./german-curriculum.js";
 export * from "./german-abilities.js";
 export * from "./german-listening.js";
+export * from "./curriculum.js";
+export * from "./curriculum-source.js";
 export * from "./curriculum-evidence.js";
 export * from "./curriculum-planner.js";
 export * from "./grammar.js";

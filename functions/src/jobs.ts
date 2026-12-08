@@ -11,7 +11,7 @@ import {
   displayLessonSegment,
   visibleLessonText,
   grammarMemory,
-  germanGoalById,
+  curriculumGoalById,
   type GeneratedLesson,
   type LessonSegment,
   learnerFirstName,
@@ -137,7 +137,7 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
   const nativeLanguage = LanguageIdSchema.parse(lessonData.curriculumGoalId ? lessonData.nativeLanguage : user.nativeLanguage);
   const targetLanguage = LanguageIdSchema.parse(lessonData.curriculumGoalId ? lessonData.targetLanguage : user.targetLanguage);
   let level = CefrLevelSchema.parse(lessonData.curriculumGoalId ? lessonData.level : user.level);
-  const curriculum = targetLanguage === "de-DE" ? germanGoalById(lessonData.curriculumGoalId, level) : undefined;
+  const curriculum = curriculumGoalById(targetLanguage, lessonData.curriculumGoalId, level);
   const curriculumFocus = CurriculumFocusSchema.safeParse(lessonData.curriculumFocus).data;
   const topicKey = `${targetLanguage}-${type}`;
   const planParse = LessonPlanSchema.safeParse(lessonData.plan);
