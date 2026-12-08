@@ -39,10 +39,11 @@ export function answerPlan(segments: LessonSegment[], clips: PlaybackClip[], dur
     const answerClip = clips[index + 1];
     const answer = answerClip?.segments[0];
     const pause = prompt?.pauseAfterMs;
-    // A teacher cue in the teaching language, or a speaker's model the learner repeats
-    // ("Repeat after Leo", the model, the pause, then the model again).
+    // A teacher cue in the teaching language, or a model the learner repeats: a speaker's line
+    // ("Repeat after Leo", the model, the pause, then the model again), or the grammar teacher's
+    // own target-language sentence ("Repeat after me").
     const cue = prompt?.kind === "drill" && prompt.speaker === "teacher" && prompt.language !== answer?.language;
-    const echo = prompt?.kind === "example" && prompt.speaker !== "teacher" && answer?.kind === "drill"
+    const echo = prompt?.kind === "example" && answer?.kind === "drill"
       && prompt.language === answer.language && sameLine(prompt.text, answer.text);
     if (clip.segments.length !== 1 ||
         !prompt || !answer || !pause || pause < 1_200 || duration < pause ||

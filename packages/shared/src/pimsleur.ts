@@ -644,12 +644,14 @@ function languageOf(value: unknown, fallback: LanguageId, allowed: readonly Lang
   return typeof value === "string" && (allowed as readonly string[]).includes(value) ? value as LanguageId : fallback;
 }
 
-function explained(phrase: PimsleurPhrase, listen: string): string {
-  const note = phrase.note?.trim();
+/** What the narrator says right after the speaker says a line: its meaning, with the note when there is one. */
+function explained(phrase: PimsleurPhrase, teaching: LanguageId): string {
   const meaning = meaningOf(phrase.translation);
+  // A line with no teaching note of its own carries its translation as the note.
+  const note = phrase.note?.trim() && meaningOf(phrase.note) !== meaning ? phrase.note.trim() : undefined;
   if (note && (!meaning || cites(note, meaning))) return note;
-  if (!meaning) return listen;
-  return (note ? `${note} “${meaning}.”` : `“${meaning}.”`).slice(0, 900);
+  if (!meaning) return "";
+  return (note ? `${note} “${meaning}.”` : line(teaching, "thatMeans", { meaning })).slice(0, 900);
 }
 
 function clean(text: string, names: SpeakerNames): string {
@@ -815,23 +817,29 @@ export function arrangePimsleur(input: {
       linkNote(phrase.text);
       continue;
     }
-    narrate(explained(phrase, cues.listen), "breakdown", "explanation", pacing.listenMs);
+    // The speaker says the line, then the narrator explains it. The first playthrough of the
+    // conversation had no explanations; they start here, line by line.
+    present(phrase, "breakdown");
+    const meaning = explained(phrase, nativeLanguage);
+    if (meaning) narrate(meaning, "breakdown", "explanation", pacing.listenMs);
+    linkNote(phrase.text);
     const pieces = buildupPieces(phrase, chunks);
     if (pieces.length > 0) {
-      // Hear the whole line, build it up from the end, then say the whole line after the speaker.
-      present(phrase, "breakdown");
-      linkNote(phrase.text);
+      // Build it up from the end, each piece in the same pattern, then the whole line after the speaker.
       if (!builtUp) narrate(cues.buildup, "buildup");
       builtUp = true;
       for (const piece of pieces) {
-        if (piece.gloss) narrate(linkedGloss(piece.text, piece.gloss, piece.translation, phrase.language, nativeLanguage), "buildup", "explanation", pacing.listenMs);
-        echo({ speaker: phrase.speaker, language: phrase.language, text: piece.text, ...(piece.translation ? { translation: piece.translation } : {}) }, "buildup");
+        const part: PimsleurLine = { speaker: phrase.speaker, language: phrase.language, text: piece.text, ...(piece.translation ? { translation: piece.translation } : {}) };
+        if (piece.gloss || piece.translation) {
+          present(part, "buildup");
+          narrate(linkedGloss(piece.text, piece.gloss ?? "", piece.translation, phrase.language, nativeLanguage), "buildup", "explanation", pacing.listenMs);
+        }
+        echo(part, "buildup");
       }
       echo(phrase, "buildup", "answer");
     } else {
-      // The first try is always a repeat: the speaker says the line, then the learner says it.
+      // Repeat after the speaker: the speaker says it, the learner says it, the speaker says it once more.
       echo(phrase, "breakdown", "answer");
-      linkNote(phrase.text);
     }
     for (const slot of slots.filter((item) => item.afterItem === freshIndex)) {
       const earlier = fresh[slot.item];
@@ -846,7 +854,9 @@ export function arrangePimsleur(input: {
 
   if (input.usageTip) narrate(input.usageTip, "usage", "explanation", pacing.listenMs);
   if (variation) {
-    narrate(explained(variation, cues.listen), "recombine", "explanation", pacing.listenMs);
+    present(variation, "recombine");
+    const meaning = explained(variation, nativeLanguage);
+    if (meaning) narrate(meaning, "recombine", "explanation", pacing.listenMs);
     echo(variation, "recombine");
   }
 

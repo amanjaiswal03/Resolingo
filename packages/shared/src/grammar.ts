@@ -4,7 +4,8 @@ import type { LanguageId } from "./languages.js";
 import type { CefrLevel } from "./schemas.js";
 import { applyTargetVoices, lessonDisplayText, repairMarkup, speechSpans, visibleLessonText } from "./markup.js";
 import { targetAnswerText, tidyTargetAnswers } from "./answer-text.js";
-import { conversationPacing, scheduleReviewSlots } from "./pimsleur.js";
+import { buildupChunks, conversationPacing, MAX_BUILDUP_CHUNKS, presentChunk, scheduleReviewSlots } from "./pimsleur.js";
+import { pieceOfLine } from "./on-script.js";
 import { MAX_WARMUP_REVIEWS } from "./review.js";
 import { quotesStayTrue } from "./quotes.js";
 import { segmentWords, splitSentences } from "./segment.js";
@@ -18,16 +19,20 @@ import { grammarMeaning, isEnglish, line, markAddress, mentionsAddress, template
  * breakdown is the number of short steps that walk through the forms,
  * reviews caps the spaced recalls between drills, and recombinations and
  * checks are the applications and the questions about the rule at the end.
+ * buildups is how many sentences are broken into pieces from the end before
+ * the learner says them, and buildupWords the shortest sentence that is.
+ * Higher levels break fewer sentences down, and B2 and C1 none.
  */
 export const grammarPacing = {
-  A1: { examples: 4, drills: 9, breakdown: 3, reviews: 6, recombinations: 2, checks: 2, words: 10, noticeMs: 5_000 },
-  A2: { examples: 4, drills: 8, breakdown: 3, reviews: 4, recombinations: 2, checks: 2, words: 13, noticeMs: 4_500 },
-  B1: { examples: 4, drills: 7, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 18, noticeMs: 4_000 },
-  B2: { examples: 4, drills: 8, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 23, noticeMs: 3_750 },
-  C1: { examples: 4, drills: 8, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 28, noticeMs: 3_500 },
+  A1: { examples: 4, drills: 9, breakdown: 3, reviews: 6, recombinations: 2, checks: 2, words: 10, noticeMs: 5_000, buildups: 4, buildupWords: 4 },
+  A2: { examples: 4, drills: 8, breakdown: 3, reviews: 4, recombinations: 2, checks: 2, words: 13, noticeMs: 4_500, buildups: 3, buildupWords: 5 },
+  B1: { examples: 4, drills: 7, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 18, noticeMs: 4_000, buildups: 2, buildupWords: 7 },
+  B2: { examples: 4, drills: 8, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 23, noticeMs: 3_750, buildups: 0, buildupWords: 0 },
+  C1: { examples: 4, drills: 8, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 28, noticeMs: 3_500, buildups: 0, buildupWords: 0 },
 } as const satisfies Record<CefrLevel, {
   examples: number; drills: number; breakdown: number; reviews: number;
   recombinations: number; checks: number; words: number; noticeMs: number;
+  buildups: number; buildupWords: number;
 }>;
 
 export type GrammarTopic = {
@@ -216,9 +221,11 @@ export function selectGrammarTopic(input: {
   return catalog[0] ?? withPrerequisites(GENERIC.A1, "A1")[0]!;
 }
 
-type Example = { text: string; translation: string };
+/** A piece cut from the end of a sentence, said and explained before the whole sentence. */
+type Piece = { text: string; translation?: string };
+type Example = { text: string; translation: string; chunks?: Piece[] };
 type DrillKind = "word" | "phrase" | "sentence";
-type Drill = { cue: string; answer: string; translation: string; source?: string; kind?: DrillKind };
+type Drill = { cue: string; answer: string; translation: string; source?: string; kind?: DrillKind; chunks?: Piece[] };
 type Address = "friend" | "all" | "formal" | "she" | "they";
 
 /**
@@ -343,23 +350,49 @@ function disambiguateNative(translation: string, answer: string, language: strin
   return markAddress(meaning, kind, nativeLanguage);
 }
 
-function exampleFrom(value: unknown): Example | null {
+/**
+ * The model's pieces for a sentence, in its order (from the end toward the
+ * whole line). A piece that is not cut word for word from its own sentence,
+ * or that is the whole sentence, is dropped.
+ */
+function piecesFrom(value: unknown, text: string, language: LanguageId | undefined): Piece[] {
+  if (!Array.isArray(value) || !language) return [];
+  const whole = spokenKey(text);
+  const pieces: Piece[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const piece = presentChunk(textOf(record.text ?? record.chunk), text);
+    const translation = textOf(record.translation);
+    if (!piece || spokenKey(piece) === whole || !pieceOfLine(piece, text, language)) continue;
+    if (pieces.some((other) => spokenKey(other.text) === spokenKey(piece))) continue;
+    pieces.push({ text: piece.slice(0, 120), ...(translation ? { translation: translation.slice(0, 160) } : {}) });
+    if (pieces.length >= MAX_BUILDUP_CHUNKS - 1) break;
+  }
+  return pieces;
+}
+
+function exampleFrom(value: unknown, language?: LanguageId): Example | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   const translation = textOf(record.translation ?? record.meaning ?? record.native);
   const text = targetAnswerText(textOf(record.text ?? record.answer ?? record.target), { translation });
   if (!text || !translation) return null;
-  return { text: text.slice(0, 240), translation: translation.slice(0, 240) };
+  const chunks = piecesFrom(record.chunks, text, language);
+  return { text: text.slice(0, 240), translation: translation.slice(0, 240), ...(chunks.length > 0 ? { chunks } : {}) };
 }
 
-function drillFrom(value: unknown): Drill | null {
-  const example = exampleFrom(value);
+function drillFrom(value: unknown, language?: LanguageId): Drill | null {
+  const example = exampleFrom(value, language);
   if (!example) return null;
   const record = value as Record<string, unknown>;
   const cue = textOf(record.cue ?? record.prompt ?? record.instruction);
   const source = textOf(record.source);
   const kind = record.kind === "word" || record.kind === "phrase" || record.kind === "sentence" ? record.kind : undefined;
-  return { cue, answer: example.text, translation: example.translation, ...(source ? { source } : {}), ...(kind ? { kind } : {}) };
+  return {
+    cue, answer: example.text, translation: example.translation,
+    ...(source ? { source } : {}), ...(kind ? { kind } : {}), ...(example.chunks ? { chunks: example.chunks } : {}),
+  };
 }
 
 /** A cue either names the answer's meaning or gives a transformation plus its source sentence. */
@@ -407,14 +440,14 @@ export function parseGrammarSource(
   const pacing = grammarPacing[level];
   const examples = uniqueExamples(
     [record.hook, ...(Array.isArray(record.examples) ? record.examples : [])]
-      .map(exampleFrom).filter((item): item is Example => Boolean(item && fitsGrammarExample(item.text, target, pacing.words))),
+      .map((item) => exampleFrom(item, target)).filter((item): item is Example => Boolean(item && fitsGrammarExample(item.text, target, pacing.words))),
     pacing.examples,
   );
   const hook = examples[0];
   if (!hook || examples.length < 2) return null;
 
   const practiceFrom = (items: unknown) => (Array.isArray(items) ? items : [])
-    .map(drillFrom)
+    .map((item) => drillFrom(item, target))
     .filter((item): item is Drill => Boolean(item && fitsGrammarExample(item.answer, target, pacing.words)
       && (!item.source || fitsGrammarExample(item.source, target, pacing.words))));
   const drills = practiceFrom(record.drills).sort((left, right) => DRILL_ORDER[left.kind ?? "phrase"] - DRILL_ORDER[right.kind ?? "phrase"]);
@@ -716,26 +749,67 @@ export function arrangeGrammarLesson(input: {
   // Sentences the learner has already said once, after hearing them.
   const practised = new Set<string>();
   const authoredUsed = new Set<string>();
-  const model = (item: Drill, phase: string, shown: boolean): void => {
-    if (shown) push({ kind: "example", phase, language: targetLanguage, text: item.answer, translation: item.translation, delivery: "clear" });
-    else show({ text: item.answer, translation: item.translation }, phase);
+  let buildupsLeft: number = pacing.buildups;
+  let builtUp = false;
+  /**
+   * Pieces from the end of a sentence the learner is about to say for the
+   * first time: the model's pieces, or the last words cut automatically. Only
+   * a long enough sentence is broken down, and only while this level still
+   * has buildups left. B2 and C1 say every sentence whole.
+   */
+  const piecesFor = (item: Example): Piece[] => {
+    if (buildupsLeft <= 0 || pacing.buildupWords <= 0) return [];
+    if (segmentWords(lessonDisplayText(item.text), targetLanguage).length < pacing.buildupWords) return [];
+    const whole = spokenKey(item.text);
+    const pieces = item.chunks?.length
+      ? item.chunks
+      : buildupChunks(item.text, targetLanguage)
+        .filter((part) => spokenKey(part) !== whole)
+        .slice(0, MAX_BUILDUP_CHUNKS - 1)
+        .map((text) => ({ text }));
+    if (pieces.length > 0) buildupsLeft -= 1;
+    return pieces;
+  };
+  /** "Repeat after me." The teacher says it, the learner says it in the pause, and the teacher says it once more. */
+  const repeatAfter = (text: string, translation: string | undefined, phase: string, answerPhase: string): void => {
+    explain(line(nativeLanguage, "repeat"), phase, "narration");
+    const meaning = translation ? { translation } : {};
+    push({ kind: "example", phase, language: targetLanguage, text, ...meaning, delivery: "clear" }, speakingPauseMs(text, targetLanguage));
+    push({ kind: "drill", phase: answerPhase, language: targetLanguage, text, ...meaning, delivery: "clear" });
   };
   /**
-   * The first try at a sentence comes right after the teacher says it: the
-   * learner hears it, then says it back. Later recalls ask from the meaning
-   * alone, or with the authored gap or transformation.
+   * The first time the learner says a sentence: the teacher says it in the
+   * target language, explains what it means, breaks it down from the end at
+   * lower levels (each piece the same way), asks the learner to repeat,
+   * says it again for the learner to repeat in the pause, then says it once
+   * more. Later recalls ask from the meaning alone, or with the authored gap
+   * or transformation.
    */
+  const teach = (item: Example, phase: string, answerPhase: string): void => {
+    const translation = disambiguateTranslation(item.translation, item.text, targetLanguage, nativeLanguage);
+    push({ kind: "example", phase, language: targetLanguage, text: item.text, translation: item.translation, delivery: "clear" });
+    explain(exampleMeaning(item, nativeLanguage), phase, "explanation", listenMs);
+    const pieces = piecesFor(item);
+    if (pieces.length > 0 && !builtUp) explain(line(nativeLanguage, "cueBuildup"), "buildup", "narration");
+    if (pieces.length > 0) builtUp = true;
+    for (const piece of pieces) {
+      if (piece.translation) {
+        push({ kind: "example", phase: "buildup", language: targetLanguage, text: piece.text, translation: piece.translation, delivery: "clear" });
+        explain(line(nativeLanguage, "gloss", { target: inLanguage(targetLanguage, piece.text), meaning: meaningOf(piece.translation) }),
+          "buildup", "explanation", listenMs);
+      }
+      repeatAfter(piece.text, piece.translation, "buildup", "buildup");
+    }
+    repeatAfter(item.text, translation, phase, answerPhase);
+    practised.add(spokenKey(item.text));
+  };
   const ask = (phase: string, item: Drill, index: number): void => {
     const key = spokenKey(item.answer);
     const translation = disambiguateTranslation(item.translation, item.answer, targetLanguage, nativeLanguage);
     const answerPhase = phase === "practice" ? "answer" : phase;
     if (phase !== "warmup" && !practised.has(key)) {
-      const shown = modelKeys.has(key);
-      model(item, phase === "practice" ? "worked" : phase, shown);
-      practised.add(key);
-      push({ kind: "drill", phase, language: nativeLanguage, text: line(nativeLanguage, "nowSay", { translation }), delivery: "curious" },
-        speakingPauseMs(item.answer, targetLanguage) + thinkMs);
-      push({ kind: "drill", phase: answerPhase, language: targetLanguage, text: item.answer, translation, delivery: "clear" });
+      teach({ text: item.answer, translation: item.translation, ...(item.chunks ? { chunks: item.chunks } : {}) },
+        phase === "practice" ? "worked" : phase, answerPhase);
       return;
     }
     const frames = produceCues(translation, nativeLanguage);
@@ -773,7 +847,8 @@ export function arrangeGrammarLesson(input: {
     explain(line(nativeLanguage, "returnGrammar"), "warmup", "narration");
   }
 
-  for (const [index, model] of models.entries()) show(model, index === 0 ? "hook" : "example");
+  // The teacher guides the learner through each example: says it, explains it, and has the learner repeat it.
+  for (const [index, model] of models.entries()) teach(model, index === 0 ? "hook" : "example", "answer");
   push({ kind: "drill", phase: "notice", language: nativeLanguage, text: source.noticeCue || line(nativeLanguage, "noticeWhat"), delivery: "curious" }, pacing.noticeMs);
   if (spokenKey(source.notice) !== spokenKey(source.rule)) explain(source.notice, "notice", "explanation", listenMs);
   explain(source.rule, "rule", "explanation", listenMs);

@@ -29,6 +29,30 @@ describe("lesson prompts", () => {
     expect(prompt).not.toContain("listen-and-repeat drills");
   });
 
+  it("has the grammar narrator teach with standalone examples, with chunks at lower levels only", () => {
+    const grammar = (level: "A1" | "B1" | "C1") => lessonPrompt({
+      type: "grammar",
+      nativeLanguage: languageById["en-US"],
+      targetLanguage: languageById["de-DE"],
+      level,
+      recentTopics: [],
+    });
+    expect(grammar("A1")).toContain("narrator who guides the learner through one grammar rule");
+    expect(grammar("A1")).toContain("Never write an exchange");
+    expect(grammar("A1")).toContain("of 4 or more words, add chunks");
+    expect(grammar("B1")).toContain("of 7 or more words, add chunks");
+    expect(grammar("C1")).toContain("Do not add chunks");
+    const conversation = lessonPrompt({
+      type: "conversation",
+      nativeLanguage: languageById["en-US"],
+      targetLanguage: languageById["de-DE"],
+      level: "A1",
+      recentTopics: [],
+    });
+    expect(conversation).toContain("no narrator between the lines");
+    expect(conversation).toContain("the speaker says it, the teacher explains it");
+  });
+
   it("keeps conversation lessons as a two-speaker dialogue", () => {
     const prompt = lessonPrompt({
       type: "conversation",

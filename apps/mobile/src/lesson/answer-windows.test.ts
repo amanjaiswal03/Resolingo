@@ -71,6 +71,18 @@ describe("spoken answer windows", () => {
     expect(answerPlan([invite, model, other], playbackClips([invite, model, other]), [1_000, 3_400, 1_000])).toBeNull();
   });
 
+  it("opens the mic when the grammar teacher says a target sentence for the learner to repeat", () => {
+    const invite: LessonSegment = { ...intro, id: "invite", text: "Repeat after me.", audioUrl: "https://example.com/invite.wav" };
+    const model: LessonSegment = {
+      ...intro, id: "model", kind: "example", phase: "hook", language: "de-DE", text: "Ich bin müde.", translation: "I am tired.",
+      pauseAfterMs: 2_400, audioUrl: "https://example.com/model.wav",
+    };
+    const again: LessonSegment = { ...model, id: "again", kind: "drill", phase: "answer", pauseAfterMs: undefined, audioUrl: "https://example.com/again.wav" };
+    const segments = [invite, model, again];
+    expect(answerPlan(segments, playbackClips(segments), [1_000, 3_400, 1_000])?.windows)
+      .toEqual([expect.objectContaining({ id: "model", answerId: "again", expected: "Ich bin müde." })]);
+  });
+
   it("accepts a model answer at the beginning of shared scene audio", () => {
     const reply: LessonSegment = { ...example, id: "next-line", kind: "dialogue", speaker: "speakerB", text: "Gerne." };
     const segments = [prompt, example, reply];
