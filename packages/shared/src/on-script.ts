@@ -126,5 +126,7 @@ export function withoutOffScriptLines(segments: readonly LessonSegment[], issues
   if (issues.length === 0) return [...segments];
   if (issues.some((issue) => !DROPPABLE.has(issue.kind))) return null;
   const drop = new Set(issues.map((issue) => issue.id));
-  return segments.filter((segment) => !drop.has(segment.id));
+  // A listening check is a question and its answer: one never plays without the other.
+  const phases = new Set(segments.filter((segment) => drop.has(segment.id) && segment.phase === "listen-check").map((segment) => segment.phase));
+  return segments.filter((segment) => !drop.has(segment.id) && !(segment.phase && phases.has(segment.phase)));
 }
