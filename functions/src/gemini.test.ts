@@ -78,6 +78,35 @@ describe("Gemini lesson generation", () => {
     expect(result.segments.some((part) => part.kind === "drill" && part.speaker === "speakerB")).toBe(false);
   });
 
+  it("sets later lessons on a goal in a new situation and uses the reviewed line as an example", async () => {
+    const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
+    const line = "Wie viel kosten die Äpfel?";
+    const body = {
+      title: "Am Markt",
+      summary: "Ask what apples cost at a market stall.",
+      conversationSkill: "everyday",
+      listenCheck: { line: "Zwei Euro das Kilo.", cue: "How much is a kilo?", meaning: "Two euros." },
+      lines: [
+        { speaker: "speakerA", text: "Guten Tag!", translation: "Hello!" },
+        { speaker: "speakerB", text: "Was darf es sein?", translation: "What can I get you?" },
+        { speaker: "speakerA", text: line, translation: "How much are the apples?" },
+        { speaker: "speakerB", text: "Zwei Euro das Kilo.", translation: "Two euros a kilo." },
+        { speaker: "speakerA", text: "Danke!", translation: "Thanks!" },
+      ],
+    };
+    const model = client([{ text: JSON.stringify(body) }]);
+    const result = await generateLessonContent({
+      ...input, curriculum: goal, curriculumFocus: { mode: "apply", situation: "market", earlier: ["bakery"] },
+    }, model);
+    expect(model.contents).toHaveLength(1);
+    expect(model.contents[0]).toContain("fruit and vegetable market");
+    expect(model.contents[0]).toContain("Do not copy it");
+    expect(model.contents[0]).toContain(`Earlier lessons on this objective used: ${goal.scene}`);
+    expect(model.contents[0]).not.toContain("must appear verbatim");
+    expect(result.segments).toContainEqual(expect.objectContaining({ kind: "drill", text: line }));
+    expect(result.segments.some((part) => part.text === goal.model.text)).toBe(false);
+  });
+
   it("uses the curriculum grammar point and validates a localized transfer prompt", async () => {
     const goal = germanCurriculum.A1.find(({ id }) => id === "de-a1-price")!;
     const curriculumReview = { prompt: "Au marché, demande le prix du fromage.", translation: "Combien coûte le fromage ?" };

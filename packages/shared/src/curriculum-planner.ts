@@ -1,4 +1,5 @@
 import { curriculumAbilities, curriculumGoals, curriculumSlotOf } from "./curriculum.js";
+import { curriculumSituations, type CurriculumSituation } from "./curriculum-situations.js";
 import type { GoalSignals } from "./german-abilities.js";
 import type { CurriculumGoal } from "./german-curriculum.js";
 import type { LanguageId } from "./languages.js";
@@ -13,8 +14,47 @@ export type CurriculumLessonEvidence = {
   completed: boolean;
   createdAt: number;
   variant?: 0 | 1 | undefined;
+  situation?: string | undefined;
   listeningFraction?: number;
 };
+
+export function situationsFor(goalId: string): readonly CurriculumSituation[] {
+  return curriculumSituations[curriculumSlotOf(goalId)] ?? [];
+}
+
+/** The goal's own scene, where the reviewed model line is taught word for word. */
+export function isCanonicalSituation(goalId: string, situation: string | undefined): boolean {
+  return situation === undefined || situation === situationsFor(goalId)[0]?.id;
+}
+
+function situationOf(goalId: string, lesson: CurriculumLessonEvidence): string | undefined {
+  if (lesson.situation) return lesson.situation;
+  // Before situations, variant 0 was the goal's own scene.
+  return lesson.variant === 0 ? situationsFor(goalId)[0]?.id : undefined;
+}
+
+/**
+ * The first lesson on a goal uses its own scene. After that, lessons rotate through the goal's
+ * situations, picking the least used and never the last one, so the same pattern comes back with
+ * new places, people, and things. Grammar and conversation lessons share the rotation.
+ */
+export function pickSituation(goalId: string, lessons: readonly CurriculumLessonEvidence[], seed: string): {
+  situation: string; earlier: string[];
+} {
+  const pool = situationsFor(goalId);
+  const history = lessons.filter((lesson) => lesson.goalId === goalId).sort((a, b) => b.createdAt - a.createdAt);
+  const used = history.map((lesson) => situationOf(goalId, lesson));
+  const earlier = [...new Set(used.filter((id): id is string => id !== undefined))].slice(0, 5);
+  if (pool.length === 0 || history.length === 0) return { situation: pool[0]?.id ?? "", earlier };
+  const counts = new Map(pool.map((item) => [item.id, used.filter((id) => id === item.id).length]));
+  const last = used[0];
+  const choices = pool.filter((item) => item.id !== last);
+  const pick = choices.reduce((best, item) => {
+    const score = counts.get(item.id)! + randomFrom(`${seed}:${goalId}:${item.id}`) * 0.5;
+    return score < best.score ? { id: item.id, score } : best;
+  }, { id: choices[0]!.id, score: Number.POSITIVE_INFINITY });
+  return { situation: pick.id, earlier };
+}
 
 /** Give learners language they can reuse before introducing a denser version of the task. */
 const buildsOn: Readonly<Record<string, readonly string[]>> = {
@@ -49,7 +89,7 @@ export function planCurriculumLesson(input: {
   seed: string;
   now: number;
   goalId?: string;
-}): { goal: CurriculumGoal; mode: CurriculumMode; variant: 0 | 1 } {
+}): { goal: CurriculumGoal; mode: CurriculumMode; situation: string; earlier: string[] } {
   const { language, level, type, lessons, signals, seed, now } = input;
   const goals = curriculumGoals(language, level);
   const abilities = curriculumAbilities(language, level);
@@ -84,13 +124,9 @@ export function planCurriculumLesson(input: {
       + (due ? struggling ? 10 : 3 : 0) - (unplayed ? 7 : 0) - repetition - foundationGap * 3
       + randomFrom(`${seed}:${goal.id}`) * 3;
     const mode: CurriculumMode = !practised && !paired && !struggling ? "introduce" : independent && !struggling ? "apply" : "reinforce";
-    const baseline = randomFrom(`${seed}:${goal.id}:scene`) < 0.5 ? 0 : 1;
-    const lastVariant = matching.filter((lesson) => lesson.type === type)
-      .sort((a, b) => b.createdAt - a.createdAt)[0]?.variant;
-    const variant: 0 | 1 = lastVariant === undefined ? baseline : lastVariant === 0 ? 1 : 0;
-    return { goal, mode, variant, score };
+    return { goal, mode, score };
   });
   const selected = candidates.find(({ goal }) => goal.id === input.goalId)
     ?? candidates.reduce((best, candidate) => candidate.score > best.score ? candidate : best);
-  return { goal: selected.goal, mode: selected.mode, variant: selected.variant };
+  return { goal: selected.goal, mode: selected.mode, ...pickSituation(selected.goal.id, lessons, seed) };
 }

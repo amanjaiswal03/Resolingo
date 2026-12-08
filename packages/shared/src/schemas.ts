@@ -91,8 +91,14 @@ const LessonVocabularySchema = z.array(LessonVocabularyEntrySchema).max(12).opti
 const CurriculumGoalIdSchema = z.string().regex(/^[a-z]{2,3}-(a1|a2|b1|b2|c1)-[a-z-]+$/).max(40);
 export const CurriculumFocusSchema = z.object({
   mode: z.enum(["introduce", "reinforce", "apply"]),
-  variant: z.union([z.literal(0), z.literal(1)]),
+  /** Older lessons alternated between the plain scene (0) and a varied one (1). */
+  variant: z.union([z.literal(0), z.literal(1)]).optional(),
+  /** The situation this lesson is set in, from curriculumSituations. */
+  situation: z.string().regex(/^[a-z-]+$/).max(30).optional(),
+  /** Situations earlier lessons on this goal used, newest first. */
+  earlier: z.array(z.string().regex(/^[a-z-]+$/).max(30)).max(5).optional(),
 });
+export type CurriculumFocus = z.infer<typeof CurriculumFocusSchema>;
 export const CurriculumListeningSchema = z.object({
   text: z.string().trim().min(5).max(240),
   prompt: z.string().trim().min(5).max(200),

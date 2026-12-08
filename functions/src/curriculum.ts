@@ -41,6 +41,7 @@ export async function planCurriculum(transaction: Transaction, input: {
       listeningFraction: lessonListeningFraction(playbacks.get(document.id), data.completed === true),
       createdAt: typeof data.createdAt?.toMillis === "function" ? data.createdAt.toMillis() : 0,
       variant: CurriculumFocusSchema.safeParse(data.curriculumFocus).data?.variant,
+      situation: CurriculumFocusSchema.safeParse(data.curriculumFocus).data?.situation,
     }];
   });
   const signals: GoalSignals = {};

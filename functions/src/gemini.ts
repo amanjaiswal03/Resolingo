@@ -36,7 +36,9 @@ import {
   withoutOffScriptLines,
   type CefrLevel,
   type CurriculumGoal,
-  type CurriculumMode,
+  type CurriculumFocus,
+  isCanonicalSituation,
+  situationsFor,
   type GeneratedLesson,
   type LanguageId,
   type LearnerContext,
@@ -259,7 +261,7 @@ export async function generateLessonContent(
     /** The lesson of the day or welcome lesson this lesson was started from. */
     plan?: LessonPlan;
     curriculum?: CurriculumGoal;
-    curriculumFocus?: { mode: CurriculumMode; variant: 0 | 1 };
+    curriculumFocus?: CurriculumFocus;
     /** The learner has a first name, so the model may write {learner} in a greeting and the closing. */
     addressLearner?: boolean;
     phrase?: {
@@ -288,9 +290,21 @@ export async function generateLessonContent(
     : undefined;
   const grammarTopic = selectedTopic && curriculum ? { ...selectedTopic, prerequisites: [] } : selectedTopic;
   const welcome = input.type === "conversation" && input.plan?.kind === "welcome";
+  // After the first lesson on a goal, each lesson is set in a new situation from the goal's pool,
+  // and the reviewed model line becomes an example of the pattern instead of a fixed line.
+  const pool = curriculum ? situationsFor(curriculum.id) : [];
+  const situation = curriculum && !isCanonicalSituation(curriculum.id, focus?.situation)
+    ? pool.find((item) => item.id === focus?.situation)
+    : undefined;
+  const earlier = (focus?.earlier ?? []).flatMap((id) => {
+    const found = pool.find((item) => item.id === id);
+    if (!found) return [];
+    return [found.id === pool[0]?.id ? `${curriculum!.scene} (${found.details})` : `${found.scene} (${found.details})`];
+  });
+  const scene = situation ? `${situation.scene} Use ${situation.details}.` : curriculum?.scene;
   const conversationPlan = input.type === "conversation" && (curriculum || input.plan)
     ? {
-      scenario: curriculum?.scene ?? input.plan?.scenario,
+      scenario: scene ?? input.plan?.scenario,
       conversationSkill: curriculum?.skill ?? input.plan?.conversationSkill,
       welcome,
       ...(curriculum ? { practiceOwnRole: true } : {}),
@@ -330,9 +344,15 @@ export async function generateLessonContent(
       : []) ?? [])];
   const teachingLanguage = languageById[input.nativeLanguage].label;
   const targetLabel = languageById[input.targetLanguage].label;
+  const keyLine = input.type === "grammar" ? "hook.text" : "one speakerA line in the dialogue";
   const curriculumPrompt = curriculum ? [
-    `This lesson follows a fixed ${targetLabel} curriculum objective: ${curriculum.title}. Scene: ${curriculum.scene}`,
-    `The reviewed ${targetLabel} model ${JSON.stringify(curriculum.model.text)} must appear verbatim as ${input.type === "grammar" ? "hook.text" : "one speakerA line in the dialogue"}. Its exact English meaning is ${JSON.stringify(curriculum.model.english)}. Translate that meaning faithfully into ${teachingLanguage}. Keep the other examples and turns focused on this objective.`,
+    `This lesson follows a fixed ${targetLabel} curriculum objective: ${curriculum.title}. Scene: ${scene}`,
+    situation
+      ? `The reviewed ${targetLabel} model ${JSON.stringify(curriculum.model.text)} (${JSON.stringify(curriculum.model.english)}) shows the pattern this objective teaches, in its original scene. Do not copy it. For ${keyLine}, write a new line for this situation that uses the same pattern and does the same job, about as long and at the same level, with this situation's things and people. Keep the other examples and turns focused on this objective.`
+      : `The reviewed ${targetLabel} model ${JSON.stringify(curriculum.model.text)} must appear verbatim as ${keyLine}. Its exact English meaning is ${JSON.stringify(curriculum.model.english)}. Translate that meaning faithfully into ${teachingLanguage}. Keep the other examples and turns focused on this objective.`,
+    situation
+      ? `Set it somewhere ${targetLabel} is spoken, with local names, money, and places that fit.${earlier.length ? ` Earlier lessons on this objective used: ${earlier.join("; ")}. Use different objects, people, names, numbers, and wording from those, so this lesson feels new while the pattern stays the same.` : ""}`
+      : "",
     "Use the learner’s earlier material only where it supports this objective. Teach just enough to complete the task. Reuse high-frequency words the learner has already encountered wherever possible.",
     ...(focus ? [
       focus.mode === "introduce"
@@ -340,9 +360,9 @@ export async function generateLessonContent(
         : focus.mode === "reinforce"
           ? "Consolidation: start with familiar vocabulary. Contrast one likely point of confusion, provide a short model, and bring it back later with one changed detail."
           : "Application: move quickly through the familiar model. Give the learner room to decide what to say in a different plausible situation and connect it to the same grammar or communicative purpose.",
-      focus.variant === 0
-        ? "Use the ordinary version of the assigned scene. Make the partner's replies natural and brief."
-        : "Vary the assigned scene in a way that keeps the reviewed model natural. Change the setting within the same situation or vary a price, time, reply, or other practical detail. Recombine the same pattern while keeping the vocabulary familiar.",
+      situation
+        ? "Make the partner's replies natural and brief. Reuse familiar high-frequency words, and introduce only the few new words this situation needs."
+        : "Use the ordinary version of the assigned scene. Make the partner's replies natural and brief.",
       ...(input.type === "conversation" ? [
         "After the first exchange, add one low-pressure listening check before breaking down the speakerA lines. Return listenCheck with line (the exact partner line that supplies the answer), cue (one short question in the teaching language asking for a concrete detail or clear intention), and meaning (a brief answer in the teaching language). Use a detail the listener just heard and leave a moment to think.",
       ] : [
@@ -498,12 +518,14 @@ export async function generateLessonContent(
     });
     if (curriculum && (!curriculumReview?.success || !shaped.segments.some((segment) =>
       segment.language === input.targetLanguage &&
-      visibleLessonText(segment.text).trim() === curriculum.model.text &&
+      (situation !== undefined || visibleLessonText(segment.text).trim() === curriculum.model.text) &&
       (input.type === "grammar" ? segment.phase === "hook" : segment.speaker === "speakerA" && segment.kind === "drill"))
       || listening.length !== checks.length)) {
       sawInvalid = true;
       logger.warn("curriculum_content_rejected", { goalId: curriculum.id, type: input.type });
-      offScriptRepair = `Keep the assigned ${targetLabel} model word for word, include it in active practice for the learner’s role, and return the requested assessment translation.`;
+      offScriptRepair = situation
+        ? `Include the learner's key line for this situation in active practice for the learner’s role, and return the requested assessment translation.`
+        : `Keep the assigned ${targetLabel} model word for word, include it in active practice for the learner’s role, and return the requested assessment translation.`;
       continue;
     }
     const parsed = GeneratedLessonSchema.safeParse({
