@@ -1,13 +1,16 @@
 import type { LanguageCurriculumSource } from "../curriculum-source.js";
+import { danish } from "./da.js";
 import { english } from "./en.js";
 import { spanish } from "./es.js";
 import { french } from "./fr.js";
 import { italian } from "./it.js";
 import { japanese } from "./ja.js";
 import { korean } from "./ko.js";
+import { norwegian } from "./nb.js";
 import { polish } from "./pl.js";
 import { portuguese } from "./pt.js";
 import { russian } from "./ru.js";
+import { swedish } from "./sv.js";
 import { turkish } from "./tr.js";
 import { mandarin } from "./zh.js";
 
@@ -24,4 +27,7 @@ export const curriculumSources: readonly LanguageCurriculumSource[] = [
   russian,
   polish,
   turkish,
+  norwegian,
+  swedish,
+  danish,
 ];
