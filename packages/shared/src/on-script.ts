@@ -117,6 +117,11 @@ export function offScriptLines(
 
 const DROPPABLE = new Set<LessonSegment["kind"]>(["explanation", "narration", "recap"]);
 
+/** A note or recap can be left out of a lesson; a prompt, model line, or drill cannot. */
+export function droppableLine(kind: LessonSegment["kind"]): boolean {
+  return DROPPABLE.has(kind);
+}
+
 /**
  * The lesson without its off-script teaching lines. Only a note can go: a
  * drill prompt that quotes made-up words cannot be dropped without leaving

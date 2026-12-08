@@ -25,6 +25,9 @@ import {
   normalizeSpeakerNames,
   offScriptLines,
   offTopicLines,
+  teachingLanguageRule,
+  wrongLanguageLines,
+  droppableLine,
   repairMarkup,
   grammarTopicById,
   curriculumListening,
@@ -381,6 +384,7 @@ export async function generateLessonContent(
   const generationPrompt = [
     prompt,
     curriculumPrompt,
+    teachingLanguageRule(input.nativeLanguage, input.targetLanguage),
     fixedLines.length ? `For the vocabulary field, use only individual words from these fixed audio lines: ${fixedLines.join(", ")}` : "",
   ].filter(Boolean).join("\n\n");
   const config = lessonGenerationConfig(input.type);
@@ -414,20 +418,44 @@ export async function generateLessonContent(
     const quoted = offScriptLines(lesson.segments, input.targetLanguage, scriptSources);
     // Talk of a video, picture, or page has no place in an audio lesson, unless that is what the lesson is about.
     const offTopic = offTopicLines(lesson.segments, input.nativeLanguage, [...topicSources, lesson.title, lesson.topic]);
-    const issues = [...quoted, ...offTopic.filter((issue) => !quoted.some((other) => other.id === issue.id))];
-    if (issues.length === 0) return lesson;
+    // A teacher line, translation, or title in English when the learner's own language is Hindi, for example.
+    const wrongLanguage = wrongLanguageLines(lesson, input.nativeLanguage, input.targetLanguage, scriptSources);
+    const lastTry = attempt >= 1;
+    if (wrongLanguage.lines.length > 0 || wrongLanguage.fields.length > 0) {
+      logger.warn("lesson_wrong_language", {
+        type: input.type,
+        nativeLanguage: input.nativeLanguage,
+        attempt,
+        fields: wrongLanguage.fields,
+        issues: wrongLanguage.lines.slice(0, 6).map((issue) => ({ id: issue.id, kind: issue.kind, words: issue.words.slice(0, 4) })),
+      });
+    }
+    // A note in the wrong language is dropped for free. A prompt, line, or title earns one more try; after that the lesson is kept rather than lost.
+    const languageIssues = wrongLanguage.lines.filter((issue) => !lastTry || droppableLine(issue.kind));
+    const known = [...quoted, ...offTopic.filter((issue) => !quoted.some((other) => other.id === issue.id))];
+    const issues = [...known, ...languageIssues.filter((issue) => !known.some((other) => other.id === issue.id))];
+    const retitle = !lastTry && wrongLanguage.fields.length > 0;
+    if (issues.length === 0 && !retitle) return lesson;
     logger.warn("lesson_off_script", {
       type: input.type,
       attempt,
       issues: issues.slice(0, 6).map((issue) => ({ id: issue.id, kind: issue.kind, words: issue.words.slice(0, 4) })),
     });
     const segments = withoutOffScriptLines(lesson.segments, issues);
-    if (segments) return { ...lesson, segments };
+    if (segments && !retitle) return { ...lesson, segments };
     const words = [...new Set(quoted.flatMap((issue) => issue.words))].slice(0, 8);
     const phrases = [...new Set(offTopic.flatMap((issue) => issue.words))].slice(0, 6);
     offScriptRepair = [
       words.length ? `A teaching line quoted target-language words that are not in the lesson (${words.join(", ")}). Only quote words from this lesson's own lines.` : "",
       phrases.length ? `Some lines talked about things an audio lesson does not have (${phrases.map((phrase) => JSON.stringify(phrase)).join(", ")}). Remove them, and keep every line about this lesson's situation.` : "",
+      wrongLanguage.lines.length > 0 || wrongLanguage.fields.length > 0
+        ? (() => {
+          const label = languageById[input.nativeLanguage].label;
+          const parts = [...wrongLanguage.fields, ...(wrongLanguage.lines.length ? ["some teaching lines or translations"] : [])];
+          const english = [...new Set(wrongLanguage.lines.flatMap((issue) => issue.words))].slice(0, 6);
+          return `The ${parts.join(", ")} had English in them${english.length ? ` (${english.join(", ")})` : ""}. The learner's language is ${label}: write all of them in ${label} only.`;
+        })()
+        : "",
     ].filter(Boolean).join(" ");
     return null;
   };

@@ -28,4 +28,5 @@ export * from "./lesson-of-the-day.js";
 export * from "./lesson-listening.js";
 export * from "./on-script.js";
 export * from "./off-topic.js";
+export * from "./teaching-language.js";
 export * from "./lesson-order.js";
