@@ -84,7 +84,7 @@ describe("grammar lessons", () => {
     expect(selectGrammarTopic({ language: "de-DE", level: "B1", recentTopics: [] }).title).toBe("Clauses with weil");
     expect(selectGrammarTopic({ language: "fr-FR", level: "A1", recentTopics: [] }).title).toBe("Present tense of être");
     expect(selectGrammarTopic({ language: "es-MX", level: "A1", recentTopics: [] }).title).toBe("Present tense of ser");
-    expect(selectGrammarTopic({ language: "it-IT", level: "A1", recentTopics: [] }).title).toBe("Be and have");
+    expect(selectGrammarTopic({ language: "it-IT", level: "A1", recentTopics: [] }).title).toBe("Present tense of essere");
     // Every catalog has enough topics per level to avoid repeating within a week of daily lessons.
     for (const language of ["de-DE", "es-ES", "fr-FR", "it-IT"] as const) {
       for (const level of ["A1", "A2", "B1", "B2", "C1"] as const) {
@@ -197,7 +197,7 @@ describe("grammar lessons", () => {
   });
 
   it("repairs untagged grammar terms and affixes in a generated lesson", () => {
-    const topic = grammarTopics("it-IT", "A1").find((item) => item.id === "g-present")!;
+    const topic = grammarTopics("fr-FR", "A1").find((item) => item.id === "fr-er-verbs")!;
     const lesson = shapeGrammarLesson({
       title: "Present tense of parler",
       summary: "Use parler in the present tense.",
@@ -234,7 +234,7 @@ describe("grammar lessons", () => {
   });
 
   it("scales thinking time with the level and uses every drill and application the model gives", () => {
-    const topic = grammarTopics("it-IT", "A1").find((item) => item.id === "g-present")!;
+    const topic = grammarTopics("fr-FR", "A1").find((item) => item.id === "fr-er-verbs")!;
     const examples = [
       { text: "Je parle.", translation: "I speak." },
       { text: "Tu parles.", translation: "You speak." },
