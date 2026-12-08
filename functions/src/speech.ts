@@ -98,7 +98,7 @@ export function teacherSpeechContents(input: {
   const languageName = languageById[input.language].label;
   const spoken = `${performanceTag[input.delivery]}${input.text.trim()}`;
   const pace = pacePhrase[paceForSpeech(input.level, input.language, input.targetLanguage)];
-  return `Say the following in a ${deliveryStyle[input.delivery]} voice, ${pace}, at a moderate, steady speaking volume, as a native speaker of ${languageName}: ${spoken}`;
+  return `Say only the following words, exactly as written and adding nothing, in a ${deliveryStyle[input.delivery]} voice, ${pace}, at a moderate, steady speaking volume, as a native speaker of ${languageName}: ${spoken}`;
 }
 
 export type SceneTurn = {
@@ -123,7 +123,7 @@ export function sceneSpeechContents(input: {
   }).join("\n");
   const pacing = paceForSpeech(input.level, input.language, input.targetLanguage);
   const beat = only.size > 1 && pacing === "slow" ? " Leave a short, natural beat between speakers so a beginner can follow." : "";
-  return `TTS the following conversation between ${input.names.speakerA} and ${input.names.speakerB}${who} in a natural voice, ${pacePhrase[pacing]}, at a moderate, steady speaking volume, as native speakers of ${languageName}.${beat}\n${lines}`;
+  return `TTS the following conversation between ${input.names.speakerA} and ${input.names.speakerB}${who} in a natural voice, ${pacePhrase[pacing]}, at a moderate, steady speaking volume, as native speakers of ${languageName}.${beat} Speak only these lines, word for word, and add nothing.\n${lines}`;
 }
 
 export function teacherSpeechConfig(language: LanguageId): GenerateContentConfig {

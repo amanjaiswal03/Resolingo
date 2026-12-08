@@ -63,7 +63,7 @@ describe("Gemini speech requests", () => {
     expect(target.contents).toContain("more slowly");
     expect(cloudSynthesis({ language: "en-US", level: "A1", pcm: false, targetLanguage: "de-DE" }).speakingRate).toBe(1);
     expect(cloudSynthesis({ language: "de-DE", level: "A1", pcm: false, targetLanguage: "de-DE" }).speakingRate).toBe(0.78);
-    expect(request.contents.startsWith("Say the following")).toBe(true);
+    expect(request.contents.startsWith("Say only the following words, exactly as written and adding nothing")).toBe(true);
     expect(request.config.responseModalities).toEqual([Modality.AUDIO]);
     expect(speech.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe(roleVoices.teacher);
     expect(speech.multiSpeakerVoiceConfig).toBeUndefined();
@@ -183,7 +183,7 @@ describe("Gemini speech requests", () => {
       delivery: "warm",
       level: "A1",
     });
-    expect(welcome.contents.startsWith("Say the following in a soft, calm, and soothing voice")).toBe(true);
+    expect(welcome.contents.startsWith("Say only the following words, exactly as written and adding nothing, in a soft, calm, and soothing voice")).toBe(true);
     expect(welcome.contents).toContain("Welcome. Today we will practice ordering coffee.");
     expect(speechConfig(welcome).voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe(roleVoices.teacher);
     expect(speechConfig(welcome).multiSpeakerVoiceConfig).toBeUndefined();

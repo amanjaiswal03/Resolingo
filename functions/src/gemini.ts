@@ -24,6 +24,7 @@ import {
   markupIssues,
   normalizeSpeakerNames,
   offScriptLines,
+  offTopicLines,
   repairMarkup,
   grammarTopicById,
   curriculumListening,
@@ -49,7 +50,7 @@ import { DEFAULT_GEMINI_LESSON_MODEL, DEFAULT_GEMINI_LOCATION, GEMINI_LESSON_MOD
 import { lessonPrompt } from "./prompts.js";
 
 /** Shared by every lesson type: teaching lines never bring in target words the lesson does not teach. */
-const ON_SCRIPT = "Stay on this lesson's script. A note, gloss, cue, tip, or chunk only quotes target-language words that appear in this lesson's own lines, and a chunk is cut word for word from its line. Never add an extra example, word, or phrase from another topic.";
+const ON_SCRIPT = "Stay on this lesson's script. A note, gloss, cue, tip, or chunk only quotes target-language words that appear in this lesson's own lines, and a chunk is cut word for word from its line. Never add an extra example, word, or phrase from another topic. This is an audio-only lesson heard with the screen off, so no line mentions a video, clip, picture, screen, page, subtitles, clicking, or writing things down, unless the lesson's own situation is about that thing. Every sentence serves this lesson's situation and helps the learner understand or say its lines.";
 
 const REVIEW_VOCABULARY = `Also return vocabulary for later flashcards: up to 12 individual words already spoken in the new material. Each text is exactly one target-language word, copied in the form spoken. For nouns give just the noun, without a separate article. Leave out phrases, sentences, excerpted syllables, names, and filler. Translation gives the meaning of this word alone in context. For example Kaffee means coffee, even when the line was Einen Kaffee, bitte. Never give the full line's translation for a word extracted from it. Each entry includes category, one of these IDs: ${Object.entries(vocabularyCategoryLabels).map(([id, label]) => `${id} (${label})`).join(", ")}. Group the word by its meaning, independently of the lesson topic. Use other only if none fits, and leave the list short if there are few useful words.`;
 
@@ -397,6 +398,12 @@ export async function generateLessonContent(
     ...(grammarTopic ? [grammarTopic.title, grammarTopic.focus, grammarTopic.forms ?? "", grammarTopic.insight ?? "", grammarTopic.pitfall ?? ""] : []),
     ...(input.phrase ? [input.phrase.nativeText, input.phrase.translation, ...(input.phrase.alternatives ?? []).map((item) => item.text)] : []),
   ].filter(Boolean);
+  // What the lesson is meant to be about. A word from here, such as video in "a video call", is allowed in its lines.
+  const topicSources = [
+    ...scriptSources,
+    conversationPlan?.scenario ?? "",
+    ...(curriculum ? [curriculum.title, curriculum.scene] : []),
+  ].filter(Boolean);
   /**
    * The last check before a lesson is saved: a teaching line that quotes
    * target words found nowhere in the lesson is made up. A note or cue like
@@ -404,7 +411,10 @@ export async function generateLessonContent(
    * answer, so that response is generated once more.
    */
   const keepOnScript = (lesson: GeneratedLesson, attempt: number): GeneratedLesson | null => {
-    const issues = offScriptLines(lesson.segments, input.targetLanguage, scriptSources);
+    const quoted = offScriptLines(lesson.segments, input.targetLanguage, scriptSources);
+    // Talk of a video, picture, or page has no place in an audio lesson, unless that is what the lesson is about.
+    const offTopic = offTopicLines(lesson.segments, input.nativeLanguage, [...topicSources, lesson.title, lesson.topic]);
+    const issues = [...quoted, ...offTopic.filter((issue) => !quoted.some((other) => other.id === issue.id))];
     if (issues.length === 0) return lesson;
     logger.warn("lesson_off_script", {
       type: input.type,
@@ -413,8 +423,12 @@ export async function generateLessonContent(
     });
     const segments = withoutOffScriptLines(lesson.segments, issues);
     if (segments) return { ...lesson, segments };
-    const words = [...new Set(issues.flatMap((issue) => issue.words))].slice(0, 8);
-    offScriptRepair = `A teaching line quoted target-language words that are not in the lesson (${words.join(", ")}). Only quote words from this lesson's own lines.`;
+    const words = [...new Set(quoted.flatMap((issue) => issue.words))].slice(0, 8);
+    const phrases = [...new Set(offTopic.flatMap((issue) => issue.words))].slice(0, 6);
+    offScriptRepair = [
+      words.length ? `A teaching line quoted target-language words that are not in the lesson (${words.join(", ")}). Only quote words from this lesson's own lines.` : "",
+      phrases.length ? `Some lines talked about things an audio lesson does not have (${phrases.map((phrase) => JSON.stringify(phrase)).join(", ")}). Remove them, and keep every line about this lesson's situation.` : "",
+    ].filter(Boolean).join(" ");
     return null;
   };
 

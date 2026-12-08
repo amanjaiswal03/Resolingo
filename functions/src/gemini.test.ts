@@ -146,6 +146,7 @@ describe("Gemini lesson generation", () => {
     expect(config.systemInstruction).toContain("speak has 4 to 6 conversational recall cues");
     for (const type of ["conversation", "grammar", "phrase"] as const) {
       expect(lessonGenerationConfig(type).systemInstruction).toContain("Stay on this lesson's script.");
+      expect(lessonGenerationConfig(type).systemInstruction).toContain("audio-only lesson");
     }
     expect(config.systemInstruction).toContain("four or five turns");
     expect(config.systemInstruction).toContain("Never refer to earlier lessons inside the dialogue");
@@ -211,6 +212,40 @@ describe("Gemini lesson generation", () => {
     }) }]);
     const result = await generateLessonContent(input, model);
     expect(result.vocabulary).toEqual([{ text: "Kaffee", translation: "Coffee", category: "food", verifiedWord: true }]);
+  });
+
+  describe("audio-only lessons", () => {
+    const station = (lines: Array<{ speaker: string; text: string; translation: string }>, cues: Record<string, string> = {}) => JSON.stringify({
+      title: "Coffee at the station",
+      topic: "Ordering a drink at the station",
+      summary: "Order a drink to go.",
+      lines,
+      cues,
+    });
+    const lines = [
+      { speaker: "speakerA", text: "Guten Morgen!", translation: "Good morning!" },
+      { speaker: "speakerB", text: "Was möchten Sie?", translation: "What would you like?" },
+      { speaker: "speakerA", text: "Einen Kaffee, bitte.", translation: "A coffee, please." },
+      { speaker: "speakerB", text: "Gern.", translation: "Of course." },
+    ];
+
+    it("drops a teacher line about a video without another model call", async () => {
+      const model = client([{ text: station(lines, { welcome: "Listen to what Anna offers in the video." }) }]);
+      const result = await generateLessonContent(input, model);
+      expect(model.contents).toHaveLength(1);
+      expect(result.segments.map((segment) => segment.text).join("\n")).not.toMatch(/video/i);
+    });
+
+    it("regenerates when a dialogue line itself talks about a video", async () => {
+      const model = client([
+        { text: station(lines.map((line, index) => index === 3 ? { ...line, text: "Gern, wie im Video.", translation: "Of course, like in the video." } : line)) },
+        { text: station(lines) },
+      ]);
+      const result = await generateLessonContent(input, model);
+      expect(model.contents).toHaveLength(2);
+      expect(model.contents[1]).toContain("things an audio lesson does not have");
+      expect(result.segments.map((segment) => `${segment.text} ${segment.translation ?? ""}`).join("\n")).not.toMatch(/video/i);
+    });
   });
 
   it("repairs one malformed response, then accepts the next lesson", async () => {
