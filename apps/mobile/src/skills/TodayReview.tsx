@@ -1,7 +1,7 @@
 import { useState, type PropsWithChildren } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import type { CefrLevel } from "@resolingo/shared";
+import { hasCurriculum, type CefrLevel } from "@resolingo/shared";
 import { Button } from "@/components/Button";
 import { ErrorState } from "@/components/ErrorState";
 import { Body, Heading } from "@/components/Typography";
@@ -29,7 +29,7 @@ function TodayReviewContent({ uid, pair, level, onClose, visible }: Props & { vi
   const library = useSkillsLibrary(uid, pair, level, visible);
   const { loadingHistory, historyUnavailable, progress, error, skills, curriculum, loadingOlder, olderLessons, loadEarlier, retry } = library;
   const hasCards = skills.cards.length > 0 || Boolean(curriculum?.checks.length);
-  const loadingCurriculum = visible && pair.targetLanguage === "de-DE" && !curriculum && !error.curriculum;
+  const loadingCurriculum = visible && hasCurriculum(pair.targetLanguage) && !curriculum && !error.curriculum;
 
   if (loadingHistory || loadingOlder || loadingCurriculum || (hasCards && !progress && !error.reviews)) {
     return (

@@ -26,7 +26,7 @@ import {
   offScriptLines,
   repairMarkup,
   grammarTopicById,
-  germanListening,
+  curriculumListening,
   isEnglish,
   visibleLessonText,
   selectGrammarTopic,
@@ -278,7 +278,7 @@ export async function generateLessonContent(
   const generator = createVertexLessonClient(client);
   const curriculum = input.curriculum;
   const focus = input.curriculumFocus;
-  const checks = curriculum && focus && input.type === "conversation" ? germanListening[curriculum.id] ?? [] : [];
+  const checks = curriculum && focus && input.type === "conversation" ? curriculumListening(input.targetLanguage, curriculum.id) : [];
   const ruleId = curriculum?.ruleId ?? input.plan?.ruleId;
   const planned = input.type === "grammar" && ruleId
     ? grammarTopicById(input.targetLanguage, input.level, ruleId)
@@ -329,9 +329,10 @@ export async function generateLessonContent(
       ? [JSON.stringify({ text: segment.text, translation: segment.translation })]
       : []) ?? [])];
   const teachingLanguage = languageById[input.nativeLanguage].label;
+  const targetLabel = languageById[input.targetLanguage].label;
   const curriculumPrompt = curriculum ? [
-    `This lesson follows a fixed German curriculum objective: ${curriculum.title}. Scene: ${curriculum.scene}`,
-    `The reviewed German model ${JSON.stringify(curriculum.model.text)} must appear verbatim as ${input.type === "grammar" ? "hook.text" : "one speakerA line in the dialogue"}. Its exact English meaning is ${JSON.stringify(curriculum.model.english)}. Translate that meaning faithfully into ${teachingLanguage}. Keep the other examples and turns focused on this objective.`,
+    `This lesson follows a fixed ${targetLabel} curriculum objective: ${curriculum.title}. Scene: ${curriculum.scene}`,
+    `The reviewed ${targetLabel} model ${JSON.stringify(curriculum.model.text)} must appear verbatim as ${input.type === "grammar" ? "hook.text" : "one speakerA line in the dialogue"}. Its exact English meaning is ${JSON.stringify(curriculum.model.english)}. Translate that meaning faithfully into ${teachingLanguage}. Keep the other examples and turns focused on this objective.`,
     "Use the learner’s earlier material only where it supports this objective. Teach just enough to complete the task. Reuse high-frequency words the learner has already encountered wherever possible.",
     ...(focus ? [
       focus.mode === "introduce"
@@ -502,7 +503,7 @@ export async function generateLessonContent(
       || listening.length !== checks.length)) {
       sawInvalid = true;
       logger.warn("curriculum_content_rejected", { goalId: curriculum.id, type: input.type });
-      offScriptRepair = "Keep the assigned German model word for word, include it in active practice for the learner’s role, and return the requested assessment translation.";
+      offScriptRepair = `Keep the assigned ${targetLabel} model word for word, include it in active practice for the learner’s role, and return the requested assessment translation.`;
       continue;
     }
     const parsed = GeneratedLessonSchema.safeParse({

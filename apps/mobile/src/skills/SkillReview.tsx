@@ -326,7 +326,7 @@ function QuestionCard({ question, from, last, pair, audio, speech, save, onNext 
           {!attempt ? (
             <>
               <Body muted style={styles.center}>{card.prompt
-                ? "Did your answer complete the task in German?"
+                ? `Did your answer complete the task in ${languageById[pair.targetLanguage].label.replace(/\s*\(.*\)$/u, "")}?`
                 : "Say it to yourself. How did it go?"}</Body>
               <View style={styles.ratings}>
                 <RatingButton label="Forgot" fill="#FFE3DD" ink="#8A2412" onPress={() => void submit("forgot")} />

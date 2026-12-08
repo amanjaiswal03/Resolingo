@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useFocusEffect } from "expo-router";
-import type { CefrLevel, Lesson, Phrase } from "@resolingo/shared";
+import { hasCurriculum, type CefrLevel, type Lesson, type Phrase } from "@resolingo/shared";
 import { HOW_WOULD_YOU_SAY_ENABLED } from "@/features";
 import { useLessonProgress } from "@/playback/LessonProgressProvider";
 import { subscribeCompletedLessons, subscribeCurriculumLessons, type CurriculumLesson } from "@/services/lessons";
@@ -51,8 +51,8 @@ export function useSkillsLibrary(uid: string, { nativeLanguage, targetLanguage }
     setError((previous) => previous.reviews ? { ...previous, reviews: false } : previous);
   }, () => setError((previous) => ({ ...previous, reviews: true }))), [pair, refresh, uid]);
   useEffect(() => {
-    if (!active || targetLanguage !== "de-DE" || !level) return;
-    return subscribeCurriculumLessons(uid, nativeLanguage, level, (items) => {
+    if (!active || !hasCurriculum(targetLanguage) || !level) return;
+    return subscribeCurriculumLessons(uid, nativeLanguage, targetLanguage, level, (items) => {
       setCurriculumLessons({ level, items });
       setError((previous) => previous.curriculum ? { ...previous, curriculum: false } : previous);
     }, () => setError((previous) => ({ ...previous, curriculum: true })));
@@ -66,7 +66,7 @@ export function useSkillsLibrary(uid: string, { nativeLanguage, targetLanguage }
   })), [progress, skills.cards]);
   const week = useMemo(() => reviewDaysThisWeek(progress ?? {}, now), [now, progress]);
   const curriculum = useMemo(() => {
-    if (targetLanguage !== "de-DE" || !level || curriculumLessons?.level !== level) return null;
+    if (!hasCurriculum(targetLanguage) || !level || curriculumLessons?.level !== level) return null;
     return curriculumProgress(level, pair, curriculumLessons.items, progress ?? {}, now, playbackProgress);
   }, [curriculumLessons, level, now, pair, playbackProgress, progress, targetLanguage]);
   const loadingHistory = (!lessons && !error.history) || (HOW_WOULD_YOU_SAY_ENABLED && !phrases && !error.phrases);

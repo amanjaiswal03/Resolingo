@@ -62,8 +62,8 @@ service cloud.firestore {
       match /curriculumInvites/{inviteId} {
         allow read: if owns(userId);
         allow create: if owns(userId)
-          && inviteId.matches('^de-DE_(A1|A2|B1|B2)$')
-          && inviteId == currentGermanInvitation(userId)
+          && inviteId.matches('^[a-z]{2,3}-[A-Z]{2}_(A1|A2|B1|B2)$')
+          && inviteId == currentLevelInvitation(userId)
           && request.resource.data.keys().hasOnly(['offeredAt'])
           && request.resource.data.offeredAt == request.time;
       }
@@ -87,7 +87,7 @@ service cloud.firestore {
         && (!('legacyListenedMs' in data) || (data.legacyListenedMs is int && data.legacyListenedMs > 0 && data.legacyListenedMs <= 14400000));
     }
 
-    function currentGermanInvitation(userId) {
+    function currentLevelInvitation(userId) {
       let profile = get(/databases/$(database)/documents/users/$(userId)).data;
       return profile.targetLanguage + '_' + profile.level;
     }

@@ -88,7 +88,7 @@ export const LessonVocabularyEntrySchema = z.object({
 });
 const LessonVocabularySchema = z.array(LessonVocabularyEntrySchema).max(12).optional();
 
-const CurriculumGoalIdSchema = z.string().regex(/^de-(a1|a2|b1|b2|c1)-[a-z-]+$/).max(40);
+const CurriculumGoalIdSchema = z.string().regex(/^[a-z]{2,3}-(a1|a2|b1|b2|c1)-[a-z-]+$/).max(40);
 export const CurriculumFocusSchema = z.object({
   mode: z.enum(["introduce", "reinforce", "apply"]),
   variant: z.union([z.literal(0), z.literal(1)]),

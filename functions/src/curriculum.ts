@@ -1,6 +1,6 @@
 import type { Transaction } from "firebase-admin/firestore";
 import {
-  curriculumCheckId, CurriculumFocusSchema, germanCurriculum, lessonListeningFraction, planGermanLesson,
+  curriculumCheckId, CurriculumFocusSchema, curriculumGoals, lessonListeningFraction, planCurriculumLesson,
   type CefrLevel, type CurriculumLessonEvidence, type CurriculumLessonType,
   type CurriculumReviewSignal, type GoalSignals, type LanguageId,
 } from "@resolingo/shared";
@@ -11,19 +11,20 @@ const checkKinds = ["listen", "transfer"] as const;
 export async function planCurriculum(transaction: Transaction, input: {
   uid: string;
   nativeLanguage: LanguageId;
+  targetLanguage: LanguageId;
   level: CefrLevel;
   type: CurriculumLessonType;
   goalId?: string;
   seed: string;
   now: number;
 }) {
-  const { uid, nativeLanguage, level } = input;
-  const goalIds = germanCurriculum[level].map((goal) => goal.id);
+  const { uid, nativeLanguage, targetLanguage, level } = input;
+  const goalIds = curriculumGoals(targetLanguage, level).map((goal) => goal.id);
   const recent = db.collection(`users/${uid}/lessons`).where("curriculumGoalId", "in", goalIds)
     .select("curriculumGoalId", "curriculumFocus", "nativeLanguage", "targetLanguage", "level", "status", "completed", "type", "createdAt");
-  const checks = db.collection(`users/${uid}/skillReviews/${nativeLanguage}_de-DE/items`);
+  const checks = db.collection(`users/${uid}/skillReviews/${nativeLanguage}_${targetLanguage}/items`);
   const reads = goalIds.flatMap((goalId) => checkKinds.map((kind) =>
-    ({ goalId, kind, ref: checks.doc(curriculumCheckId(goalId, nativeLanguage, "de-DE", kind)) })));
+    ({ goalId, kind, ref: checks.doc(curriculumCheckId(goalId, nativeLanguage, targetLanguage, kind)) })));
   const playback = db.collection(`users/${uid}/lessonProgress`).orderBy("updatedAt", "desc").limit(50);
   const [history, reviews, recentPlayback] = await Promise.all([
     transaction.get(recent),
@@ -33,7 +34,7 @@ export async function planCurriculum(transaction: Transaction, input: {
   const playbacks = new Map(recentPlayback.docs.map((document) => [document.id, document.data()]));
   const lessons: CurriculumLessonEvidence[] = history.docs.flatMap((document) => {
     const data = document.data();
-    if (data.nativeLanguage !== nativeLanguage || data.targetLanguage !== "de-DE" || data.level !== level ||
+    if (data.nativeLanguage !== nativeLanguage || data.targetLanguage !== targetLanguage || data.level !== level ||
         data.status !== "ready" || (data.type !== "conversation" && data.type !== "grammar")) return [];
     return [{
       goalId: String(data.curriculumGoalId), type: data.type, completed: data.completed === true,
@@ -52,5 +53,5 @@ export async function planCurriculum(transaction: Transaction, input: {
     const goal = signals[read.goalId] ??= {};
     goal[read.kind] = data as CurriculumReviewSignal;
   }
-  return planGermanLesson({ ...input, lessons, signals });
+  return planCurriculumLesson({ ...input, language: targetLanguage, lessons, signals });
 }

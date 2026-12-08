@@ -210,7 +210,7 @@ export function grammarCoverage(level: CefrLevel, language: LanguageId, skills: 
   });
 }
 
-/** What the official checks report for this level, from the German review path. */
+/** What the official checks report for this level, from the language's level review path. */
 export type OfficialChecks = { demonstrated: number; total: number; retained: boolean; ready: boolean };
 
 /**

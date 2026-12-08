@@ -1,3 +1,5 @@
+import { curriculumSources } from "./curricula/index.js";
+import type { GrammarArea, GrammarCatalog, GrammarCatalogRow } from "./curriculum-source.js";
 import type { LanguageId } from "./languages.js";
 import type { CefrLevel } from "./schemas.js";
 import { applyTargetVoices, lessonDisplayText, repairMarkup, speechSpans, visibleLessonText } from "./markup.js";
@@ -107,103 +109,7 @@ const GERMAN: Record<CefrLevel, Array<Omit<GrammarTopic, "level" | "prerequisite
   ],
 };
 
-type CatalogRow = Omit<GrammarTopic, "level" | "prerequisites">;
-
-const SPANISH: Record<CefrLevel, CatalogRow[]> = {
-  A1: [
-    { id: "es-ser", title: "Present tense of ser", focus: "say who or what someone is with soy, eres, and es", pitfall: "using estar for identity or origin" },
-    { id: "es-estar", title: "Present tense of estar", focus: "say how or where someone is with estoy, estás, and está", pitfall: "using ser for a temporary state or a location" },
-    { id: "es-gender", title: "Noun gender and el, la, un, una", focus: "the article as part of the noun, with the -o and -a cues" },
-    { id: "es-ar-verbs", title: "Regular -ar verbs in the present", focus: "the singular endings -o, -as, and -a, as in hablo, hablas, habla" },
-    { id: "es-er-ir-verbs", title: "Regular -er and -ir verbs in the present", focus: "como, comes, come and vivo, vives, vive" },
-    { id: "es-negation", title: "Negation with no", focus: "no goes right before the verb" },
-    { id: "es-questions", title: "Questions with qué, dónde, and cuándo", focus: "a question word first, then the verb" },
-    { id: "es-gustar", title: "Me gusta and te gusta", focus: "me gusta with one thing and me gustan with several" },
-    { id: "es-tener", title: "Present tense of tener", focus: "tengo, tienes, tiene, including tener hambre and tener años" },
-    { id: "es-plural-verbs", title: "Present tense for groups and formal address", focus: "the endings for nosotros, ellos, and usted, and ustedes" },
-  ],
-  A2: [
-    { id: "es-preterite-regular", title: "The preterite of regular verbs", focus: "hablé, comí, and viví for finished events" },
-    { id: "es-preterite-irregular", title: "Common irregular preterites", focus: "fui, tuve, and hice" },
-    { id: "es-imperfect", title: "The imperfect", focus: "hablaba and comía for habits and background in the past" },
-    { id: "es-ir-a", title: "The near future with ir a", focus: "voy a plus the infinitive for plans" },
-    { id: "es-object-pronouns", title: "Direct object pronouns", focus: "lo, la, los, and las before the verb" },
-    { id: "es-reflexive", title: "Reflexive verbs", focus: "me levanto and te llamas" },
-    { id: "es-comparative", title: "Comparatives", focus: "más que, menos que, and tan como" },
-    { id: "es-por-para", title: "Por and para", focus: "para for a purpose or recipient, por for a cause or exchange" },
-  ],
-  B1: [
-    { id: "es-preterite-imperfect", title: "Preterite or imperfect", focus: "the event that happened against the background that was going on" },
-    { id: "es-present-perfect", title: "The present perfect", focus: "he comido and has visto for recent or unfinished time" },
-    { id: "es-subjunctive-wishes", title: "The present subjunctive after querer que", focus: "quiero que vengas and espero que" },
-    { id: "es-indirect-pronouns", title: "Indirect and double object pronouns", focus: "le, les, and se lo" },
-    { id: "es-future", title: "The simple future", focus: "hablaré and tendré for predictions and promises" },
-    { id: "es-conditional", title: "The conditional", focus: "me gustaría and podría for polite requests" },
-    { id: "es-relative", title: "Relative clauses with que and donde", focus: "joining two sentences about the same noun" },
-  ],
-  B2: [
-    { id: "es-subjunctive-emotion", title: "The subjunctive after emotion and doubt", focus: "me alegra que and no creo que" },
-    { id: "es-imperfect-subjunctive", title: "The imperfect subjunctive", focus: "si tuviera and quería que fueras" },
-    { id: "es-si-clauses", title: "Unreal conditionals", focus: "si tuviera tiempo, viajaría" },
-    { id: "es-passive-se", title: "The passive with se", focus: "se venden pisos and se habla español" },
-    { id: "es-reported", title: "Reported speech", focus: "dijo que venía and the tense shift" },
-    { id: "es-connectors", title: "Connectors and the subjunctive", focus: "aunque, para que, and antes de que" },
-  ],
-  C1: [
-    { id: "es-pluperfect-subjunctive", title: "The past unreal conditional", focus: "si hubiera sabido, habría venido" },
-    { id: "es-nuanced-subjunctive", title: "Indicative or subjunctive for nuance", focus: "aunque llueve against aunque llueva" },
-    { id: "es-formal-register", title: "Formal register", focus: "nominal phrases and impersonal constructions in careful speech" },
-    { id: "es-periphrasis", title: "Verbal periphrases", focus: "llevar, seguir, and acabar de with a gerund or infinitive" },
-  ],
-};
-
-const FRENCH: Record<CefrLevel, CatalogRow[]> = {
-  A1: [
-    { id: "fr-etre", title: "Present tense of être", focus: "je suis, tu es, and il or elle est" },
-    { id: "fr-avoir", title: "Present tense of avoir", focus: "j'ai, tu as, and il or elle a, including avoir faim and avoir ans" },
-    { id: "fr-gender", title: "Noun gender and le, la, un, une", focus: "the article as part of the noun" },
-    { id: "fr-er-verbs", title: "Regular -er verbs in the present", focus: "je parle, tu parles, il parle, with the silent endings" },
-    { id: "fr-negation", title: "Negation with ne ... pas", focus: "ne before the verb and pas after it" },
-    { id: "fr-questions", title: "Questions with est-ce que", focus: "est-ce que and a question word such as où or quand" },
-    { id: "fr-aller", title: "Present tense of aller", focus: "je vais, tu vas, il va, and aller à" },
-    { id: "fr-faire", title: "Present tense of faire", focus: "je fais, tu fais, il fait, in everyday phrases" },
-    { id: "fr-plural-verbs", title: "Present tense for groups and vous", focus: "nous parlons, vous parlez, ils parlent" },
-    { id: "fr-partitive", title: "The partitive du, de la, des", focus: "some bread, some water, and pas de after a negative" },
-  ],
-  A2: [
-    { id: "fr-passe-compose-avoir", title: "The passé composé with avoir", focus: "j'ai mangé and tu as fini" },
-    { id: "fr-passe-compose-etre", title: "The passé composé with être", focus: "je suis allé and elle est partie, with agreement" },
-    { id: "fr-futur-proche", title: "The near future", focus: "je vais plus the infinitive for plans" },
-    { id: "fr-modals", title: "Pouvoir, vouloir, and devoir", focus: "je peux, je veux, je dois with an infinitive" },
-    { id: "fr-object-pronouns", title: "Direct object pronouns", focus: "le, la, les before the verb" },
-    { id: "fr-reflexive", title: "Reflexive verbs", focus: "je me lève and tu t'appelles" },
-    { id: "fr-imparfait", title: "The imparfait", focus: "je parlais for habits and background in the past" },
-    { id: "fr-comparative", title: "Comparatives", focus: "plus que, moins que, and aussi que" },
-  ],
-  B1: [
-    { id: "fr-pc-imparfait", title: "Passé composé or imparfait", focus: "the event that happened against the background that was going on" },
-    { id: "fr-y-en", title: "The pronouns y and en", focus: "j'y vais and j'en veux" },
-    { id: "fr-futur-simple", title: "The futur simple", focus: "je parlerai and j'aurai for plans and promises" },
-    { id: "fr-conditionnel", title: "The conditional", focus: "je voudrais and je pourrais for polite requests" },
-    { id: "fr-subjonctif", title: "The present subjunctive after il faut que", focus: "il faut que tu viennes" },
-    { id: "fr-relative", title: "Relative pronouns qui, que, and où", focus: "joining two sentences about the same noun" },
-    { id: "fr-indirect-pronouns", title: "Indirect object pronouns", focus: "lui and leur, and their place before the verb" },
-  ],
-  B2: [
-    { id: "fr-subjonctif-emotion", title: "The subjunctive after emotion and doubt", focus: "je suis content que and je ne pense pas que" },
-    { id: "fr-si-clauses", title: "Unreal conditionals", focus: "si j'avais le temps, je voyagerais" },
-    { id: "fr-passive", title: "The passive", focus: "être plus participle, and on as an alternative" },
-    { id: "fr-reported", title: "Reported speech", focus: "il a dit qu'il viendrait and the tense shift" },
-    { id: "fr-dont", title: "The relative pronoun dont", focus: "replacing de plus a noun" },
-    { id: "fr-connectors", title: "Connectors and the subjunctive", focus: "bien que, pour que, and avant que" },
-  ],
-  C1: [
-    { id: "fr-past-conditional", title: "The past conditional", focus: "si j'avais su, je serais venu" },
-    { id: "fr-gerondif", title: "The gérondif", focus: "en parlant for manner and simultaneous actions" },
-    { id: "fr-formal-register", title: "Formal register", focus: "inversion and nominal style in careful speech" },
-    { id: "fr-nuanced-subjonctif", title: "Indicative or subjunctive for nuance", focus: "the same conjunction with a different mood" },
-  ],
-};
+type CatalogRow = GrammarCatalogRow;
 
 const GENERIC: Record<CefrLevel, CatalogRow[]> = {
   A1: [
@@ -256,16 +162,16 @@ const GENERIC: Record<CefrLevel, CatalogRow[]> = {
 
 const CATALOGS: Array<[prefix: string, catalog: Record<CefrLevel, CatalogRow[]>]> = [
   ["de", GERMAN],
-  ["es", SPANISH],
-  ["fr", FRENCH],
+  ...curriculumSources.map((source) => [source.prefix, source.grammar] as [string, GrammarCatalog]),
 ];
 
 function withPrerequisites(rows: CatalogRow[], level: CefrLevel): GrammarTopic[] {
   return rows.map((row, index) => {
     const plural = row.id.endsWith("-plural");
     const paradigm = PARADIGMS[row.id.replace(/-plural$/u, "")];
+    const { area: _area, ...shown } = row;
     return {
-      ...row,
+      ...shown,
       level,
       prerequisites: rows.slice(0, index).map((earlier) => earlier.title),
       ...(paradigm ? { forms: plural ? paradigm.forms.plural : paradigm.forms.singular } : {}),
@@ -274,8 +180,20 @@ function withPrerequisites(rows: CatalogRow[], level: CefrLevel): GrammarTopic[]
   });
 }
 
+/** The ability a curriculum language's grammar point serves. German and the generic catalog are grouped in the app. */
+export function grammarTopicArea(ruleId: string): GrammarArea | undefined {
+  for (const source of curriculumSources) {
+    for (const rows of Object.values(source.grammar)) {
+      const row = rows.find((item) => item.id === ruleId);
+      if (row) return row.area;
+    }
+  }
+  return undefined;
+}
+
 export function grammarTopics(language: LanguageId, level: CefrLevel): GrammarTopic[] {
-  const catalog = CATALOGS.find(([prefix]) => language.startsWith(prefix))?.[1] ?? GENERIC;
+  const code = language.split("-")[0];
+  const catalog = CATALOGS.find(([prefix]) => prefix === code)?.[1] ?? GENERIC;
   const rows = catalog[level] ?? GENERIC.A1;
   return withPrerequisites(rows, level);
 }

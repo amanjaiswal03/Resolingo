@@ -35,8 +35,8 @@ export const germanAbilities: Record<CefrLevel, readonly Ability[]> = {
 
 export type GoalSignals = Partial<Record<string, Partial<Record<CurriculumCheckKind, CurriculumReviewSignal>>>>;
 
-export function germanReadiness(level: CefrLevel, signals: GoalSignals) {
-  const abilities = germanAbilities[level].map((ability) => {
+export function germanReadiness(level: CefrLevel, signals: GoalSignals, required: readonly Ability[] = germanAbilities[level]) {
+  const abilities = required.map((ability) => {
     const demonstrated = ability.checks.every((kind) =>
       ability.goals.some((goalId) => signals[goalId]?.[kind]?.curriculumEvidence !== undefined));
     const tried = ability.goals.some((goalId) => ability.checks.some((kind) => signals[goalId]?.[kind] !== undefined));

@@ -19,7 +19,7 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
   uid: string;
   pair: LanguagePair;
   currentLevel: CefrLevel;
-  /** The German review path. It only decides when to offer the next level. */
+  /** The level review path. It only decides when to offer the next level. */
   path: Path | null;
   /** Null while lessons and reviews load. */
   skills: Skills | null;
@@ -54,14 +54,14 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
   const startLevel = useCallback(async (target: CefrLevel) => {
     setUpgrading(true);
     try {
-      await advanceLearningLevel({ uid, nativeLanguage, level: currentLevel }, target);
+      await advanceLearningLevel({ uid, nativeLanguage, targetLanguage: pair.targetLanguage, level: currentLevel }, target);
     } catch (failure) {
       report(failure);
       Alert.alert("Couldn’t change your level", "Check your learning preferences and try again.");
     } finally {
       setUpgrading(false);
     }
-  }, [currentLevel, nativeLanguage, uid]);
+  }, [currentLevel, nativeLanguage, pair.targetLanguage, uid]);
 
   useEffect(() => {
     if (!ready || !nextLevel || !focused || !appActive || !canInvite || expanded || playbackState === "playing" || upgrading) return;
@@ -69,7 +69,7 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
     let active = true;
     let pending = invitationClaims.current.get(currentLevel);
     if (!pending) {
-      pending = claimLevelInvitation({ uid, nativeLanguage, level: currentLevel });
+      pending = claimLevelInvitation({ uid, nativeLanguage, targetLanguage: pair.targetLanguage, level: currentLevel });
       invitationClaims.current.set(currentLevel, pending);
     }
     void pending.then((claimed) => {
@@ -88,7 +88,7 @@ export function CurriculumPath({ uid, pair, currentLevel, path, skills, progress
       report(failure);
     });
     return () => { active = false; };
-  }, [appActive, canInvite, currentLevel, expanded, focused, nativeLanguage, nextLevel, playbackState, ready, startLevel, uid, upgrading]);
+  }, [appActive, canInvite, currentLevel, expanded, focused, nativeLanguage, nextLevel, pair.targetLanguage, playbackState, ready, startLevel, uid, upgrading]);
 
   if (!journey) return (
     <Card>
