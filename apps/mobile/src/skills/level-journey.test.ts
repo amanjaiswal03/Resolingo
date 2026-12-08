@@ -128,4 +128,14 @@ describe("moving up", () => {
     expect(readiness(full, 4, null).ready).toBe(false);
     expect(readiness(full, 4, passedChecks).ready).toBe(true);
   });
+
+  it("reports how far each step to the next level has come", () => {
+    const skill = grammarSkills(3);
+    const result = levelReadiness(levelJourney("A1", skill, all(skill, 4)), grammarCoverage("A1", "de-DE", skill, all(skill, 4)),
+      { ...passedChecks, demonstrated: 3, retained: false });
+    const step = (id: string) => result.requirements.find((item) => item.id === id)!;
+    expect(step("grammar")).toMatchObject({ short: "Every grammar topic Strong", done: false, fraction: 3 / topics.length });
+    expect(step("checks")).toMatchObject({ detail: "3 of 6", fraction: 0.5 });
+    expect(step("retained")).toMatchObject({ short: "Remembered on a later day", fraction: 0 });
+  });
 });

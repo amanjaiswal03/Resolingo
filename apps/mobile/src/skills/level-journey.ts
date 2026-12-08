@@ -189,7 +189,16 @@ export function levelJourney(level: CefrLevel, skills: Skills, progress: Progres
   return { level, destination: levelDestinations[level], ...(nextLevel ? { nextLevel } : {}), milestones, strong, total, fraction, goal };
 }
 
-export type LevelRequirement = { id: "strength" | "grammar" | "checks" | "retained"; label: string; done: boolean; detail?: string };
+export type LevelRequirement = {
+  id: "strength" | "grammar" | "checks" | "retained";
+  label: string;
+  /** A few words for compact lists. */
+  short: string;
+  done: boolean;
+  detail?: string;
+  /** 0 to 1, how far along this step is. */
+  fraction: number;
+};
 
 export type GrammarTopicStrength = { id: string; title: string; band: MasteryLevel; strength: number; examples: number };
 
@@ -223,18 +232,21 @@ export type OfficialChecks = { demonstrated: number; total: number; retained: bo
 export function levelReadiness(journey: LevelJourney, grammar: readonly GrammarTopicStrength[], official: OfficialChecks | null) {
   const strongGrammar = grammar.filter((topic) => topic.band >= 3).length;
   const requirements: LevelRequirement[] = [{
-    id: "grammar", label: `Learn every ${journey.level} grammar topic and make it Strong`,
+    id: "grammar", label: `Learn every ${journey.level} grammar topic and make it Strong`, short: "Every grammar topic Strong",
     done: grammar.length > 0 && strongGrammar === grammar.length, detail: `${strongGrammar} of ${grammar.length}`,
+    fraction: grammar.length ? strongGrammar / grammar.length : 0,
   }, {
-    id: "strength", label: `Bring all ${journey.total} abilities to Strong`, done: journey.strong === journey.total,
-    detail: `${journey.strong} of ${journey.total}`,
+    id: "strength", label: `Bring all ${journey.total} abilities to Strong`, short: "Every ability Strong", done: journey.strong === journey.total,
+    detail: `${journey.strong} of ${journey.total}`, fraction: journey.total ? journey.strong / journey.total : 0,
   }];
   if (official) {
     requirements.push({
-      id: "checks", label: `Pass the ${journey.level} listening and speaking checks in reviews`,
+      id: "checks", label: `Pass the ${journey.level} listening and speaking checks in reviews`, short: "Listening and speaking checks",
       done: official.demonstrated === official.total && official.total > 0, detail: `${official.demonstrated} of ${official.total}`,
+      fraction: official.total ? official.demonstrated / official.total : 0,
     }, {
-      id: "retained", label: "Show you still remember on a later day", done: official.retained,
+      id: "retained", label: "Show you still remember on a later day", short: "Remembered on a later day",
+      done: official.retained, fraction: official.retained ? 1 : 0,
     });
   }
   const ready = Boolean(official && journey.nextLevel && official.ready && requirements.every((item) => item.done));

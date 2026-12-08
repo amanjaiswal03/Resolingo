@@ -20,7 +20,8 @@ import {
 } from "@/skills/model";
 import { createSkillSession, SkillReviewContent, type SkillSession } from "@/skills/SkillReview";
 import { AudioGlyph } from "@/skills/AudioGlyph";
-import { CurriculumPath, LevelProgress } from "@/skills/CurriculumPath";
+import { CurriculumPath } from "@/skills/CurriculumPath";
+import { LevelProgress } from "@/skills/LevelProgress";
 import { useExampleAudio } from "@/skills/use-example-audio";
 import { useSkillsLibrary } from "@/skills/use-skills-library";
 import { useTheme } from "@/theme/tokens";
