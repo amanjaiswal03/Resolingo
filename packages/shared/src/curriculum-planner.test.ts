@@ -3,9 +3,7 @@ import { recordCurriculumEvidence } from "./curriculum-evidence.js";
 import { germanAbilities } from "./german-abilities.js";
 import { germanCurriculum } from "./german-curriculum.js";
 import { germanListening } from "./german-listening.js";
-import {
-  isCanonicalSituation, pickSituation, planGermanLesson, situationsFor, type CurriculumLessonEvidence,
-} from "./curriculum-planner.js";
+import { planGermanLesson, situationPlan, type CurriculumLessonEvidence } from "./curriculum-planner.js";
 
 const DAY = 86_400_000;
 const now = 30 * DAY;
@@ -44,37 +42,25 @@ describe("adaptive German lessons", () => {
     const signals = { [goalId]: { transfer: { lastRating: "forgot", reviewedAt: now - DAY, dueAt: now - 1 } } } as const;
     const plan = planGermanLesson({ ...request, lessons, signals });
     expect(plan.goal.id).toBe(goalId);
-    expect(situationsFor(goalId).map((item) => item.id)).toContain(plan.situation);
+    expect(plan.stretch).toBe("near");
     expect(plan.mode).toBe("reinforce");
   });
 
-  it("starts a goal in its own scene, then rotates through new situations without repeating the last one", () => {
+  it("starts a goal in its own scene, then lets the builder invent new situations sized to the learner's strength", () => {
     const goalId = "de-a1-price";
-    const pool = situationsFor(goalId).map((item) => item.id);
-    expect(pool.length).toBeGreaterThanOrEqual(5);
-    expect(pickSituation(goalId, [], "first")).toEqual({ situation: pool[0], earlier: [] });
-    const lessons: CurriculumLessonEvidence[] = [];
-    for (let index = 0; index < pool.length * 2; index += 1) {
-      const { situation, earlier } = pickSituation(goalId, lessons, `lesson-${index}`);
-      if (index === 0) expect(situation).toBe(pool[0]);
-      else expect(situation).not.toBe(lessons[lessons.length - 1]!.situation);
-      expect(earlier).toEqual([...new Set([...lessons].reverse().map((lesson) => lesson.situation))].slice(0, 5));
-      lessons.push({ goalId, type: index % 2 ? "grammar" : "conversation", completed: true, createdAt: index * DAY, situation });
-    }
-    // Two rounds through the pool use every situation twice.
-    for (const id of pool) expect(lessons.filter((lesson) => lesson.situation === id)).toHaveLength(2);
-    expect(isCanonicalSituation(goalId, pool[0])).toBe(true);
-    expect(isCanonicalSituation(goalId, pool[1])).toBe(false);
-  });
-
-  it("has a situation pool for every goal of every level", () => {
-    for (const goals of Object.values(germanCurriculum)) {
-      for (const goal of goals) {
-        const pool = situationsFor(goal.id);
-        expect(pool.length, goal.id).toBeGreaterThanOrEqual(5);
-        expect(new Set(pool.map((item) => item.id)).size, goal.id).toBe(pool.length);
-      }
-    }
+    expect(situationPlan(goalId, [], { mode: "introduce", struggling: false })).toEqual({ earlier: [] });
+    const lessons: CurriculumLessonEvidence[] = [
+      { goalId, type: "conversation", completed: true, createdAt: 1 },
+      { goalId, type: "grammar", completed: true, createdAt: 2, situation: "A market stall, asking a vendor about apples." },
+      { goalId, type: "conversation", completed: true, createdAt: 3, situation: "A kiosk, asking a clerk about a newspaper." },
+      { goalId: "de-a1-order", type: "conversation", completed: true, createdAt: 4, situation: "A café." },
+    ];
+    expect(situationPlan(goalId, lessons, { mode: "reinforce", struggling: true })).toEqual({
+      stretch: "near",
+      earlier: ["A kiosk, asking a clerk about a newspaper.", "A market stall, asking a vendor about apples."],
+    });
+    expect(situationPlan(goalId, lessons, { mode: "reinforce", struggling: false }).stretch).toBe("new");
+    expect(situationPlan(goalId, lessons, { mode: "apply", struggling: false }).stretch).toBe("far");
   });
 
   it("keeps every essential ability backed by its level and authored listening variants", () => {

@@ -248,7 +248,7 @@ export async function startDailyLesson(
         curriculumGoalId: curriculum.goal.id,
         curriculumFocus: {
           mode: curriculum.mode,
-          ...(curriculum.situation ? { situation: curriculum.situation } : {}),
+          ...(curriculum.stretch ? { stretch: curriculum.stretch } : {}),
           ...(curriculum.earlier.length ? { earlier: curriculum.earlier } : {}),
         },
         level, targetLanguage, nativeLanguage,

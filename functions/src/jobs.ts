@@ -245,6 +245,7 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       targetLanguage,
       level,
       ...(content.ruleId ? { ruleId: content.ruleId } : {}),
+      ...(curriculum && content.situation ? { curriculumSituation: content.situation } : {}),
       summary,
       speakerNames: content.speakerNames,
       segments: content.segments.map((segment) => displayLessonSegment(segment)),

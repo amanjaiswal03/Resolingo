@@ -93,10 +93,13 @@ export const CurriculumFocusSchema = z.object({
   mode: z.enum(["introduce", "reinforce", "apply"]),
   /** Older lessons alternated between the plain scene (0) and a varied one (1). */
   variant: z.union([z.literal(0), z.literal(1)]).optional(),
-  /** The situation this lesson is set in, from curriculumSituations. */
-  situation: z.string().regex(/^[a-z-]+$/).max(30).optional(),
-  /** Situations earlier lessons on this goal used, newest first. */
-  earlier: z.array(z.string().regex(/^[a-z-]+$/).max(30)).max(5).optional(),
+  /**
+   * How far the lesson builder moves from situations the learner already met, chosen from their
+   * strength on the goal. Absent on the first lesson of a goal, which uses the goal's own scene.
+   */
+  stretch: z.enum(["near", "new", "far"]).optional(),
+  /** Situations the lesson builder invented for earlier lessons on this goal, newest first. */
+  earlier: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
 });
 export type CurriculumFocus = z.infer<typeof CurriculumFocusSchema>;
 export const CurriculumListeningSchema = z.object({
@@ -119,6 +122,8 @@ export const GeneratedLessonSchema = z.object({
   /** Catalog id for a grammar lesson, so later reviews can name the rule. */
   ruleId: z.string().min(1).max(40).optional(),
   curriculumReview: CurriculumReviewSchema.optional(),
+  /** The situation the lesson builder chose for a curriculum lesson, in one short English sentence. */
+  situation: z.string().trim().min(3).max(200).optional(),
   summary: z.string().min(5).max(280),
   speakerNames: SpeakerNamesField,
   vocabulary: LessonVocabularySchema,
@@ -180,6 +185,8 @@ export const LessonSchema = z.object({
   curriculumGoalId: CurriculumGoalIdSchema.optional(),
   curriculumFocus: CurriculumFocusSchema.optional(),
   curriculumReview: CurriculumReviewSchema.optional(),
+  /** The situation the lesson builder chose, so later lessons on the goal can avoid it. */
+  curriculumSituation: z.string().max(200).optional(),
   /** Set when the lesson was built from a saved "How would you say?" phrase. */
   phraseId: z.string().min(1).max(40).optional(),
   /** Set when the lesson was started from the lesson of the day or is the welcome lesson. */
