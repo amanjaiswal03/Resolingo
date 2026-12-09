@@ -248,6 +248,60 @@ describe("Gemini lesson generation", () => {
     });
   });
 
+  describe("a Hindi learner's lesson", () => {
+    const hindi = { ...input, nativeLanguage: "hi-IN" as const, recentTopics: [] };
+    const hindiLines = [
+      { speaker: "speakerA", text: "Guten Morgen!", translation: "सुप्रभात!" },
+      { speaker: "speakerB", text: "Was möchten Sie?", translation: "आप क्या लेंगे?" },
+      { speaker: "speakerA", text: "Einen Kaffee, bitte.", translation: "एक कॉफ़ी, कृपया।" },
+      { speaker: "speakerB", text: "Gern.", translation: "ज़रूर।" },
+    ];
+    const cafe = (lines: Array<{ speaker: string; text: string; translation: string }>, extra: Record<string, unknown> = {}) => JSON.stringify({
+      title: "स्टेशन पर कॉफ़ी",
+      topic: "स्टेशन पर कॉफ़ी मँगाना",
+      summary: "स्टेशन पर एक कॉफ़ी मँगाइए।",
+      lines,
+      cues: { welcome: "आज आप स्टेशन पर कॉफ़ी मँगाएँगे।", closing: "आज के लिए बस इतना।" },
+      ...extra,
+    });
+
+    it("asks for every teaching line in Hindi and keeps a clean lesson in one call", async () => {
+      const model = client([{ text: cafe(hindiLines) }]);
+      const result = await generateLessonContent(hindi, model);
+      expect(model.contents).toHaveLength(1);
+      expect(model.contents[0]).toContain("Language rule");
+      expect(model.contents[0]).toContain("Devanagari");
+      expect(result.title).toBe("स्टेशन पर कॉफ़ी");
+    });
+
+    it("drops an English teacher note without another model call", async () => {
+      const model = client([{ text: cafe(hindiLines, { usageTip: "This is the polite way to order in a German café." }) }]);
+      const result = await generateLessonContent(hindi, model);
+      expect(model.contents).toHaveLength(1);
+      expect(result.segments.map((segment) => segment.text).join("\n")).not.toMatch(/polite way/);
+    });
+
+    it("regenerates once when a translation or the title is in English", async () => {
+      const model = client([
+        { text: cafe(hindiLines.map((line, index) => index === 2 ? { ...line, translation: "A coffee, please." } : line), { title: "Coffee at the station" }) },
+        { text: cafe(hindiLines) },
+      ]);
+      const result = await generateLessonContent(hindi, model);
+      expect(model.contents).toHaveLength(2);
+      expect(model.contents[1]).toContain("write all of them in Hindi only");
+      expect(result.title).toBe("स्टेशन पर कॉफ़ी");
+      expect(result.segments.map((segment) => `${segment.translation ?? ""}`).join("\n")).not.toMatch(/coffee/i);
+    });
+
+    it("keeps the lesson rather than failing when the second try still has an English line", async () => {
+      const english = hindiLines.map((line, index) => index === 2 ? { ...line, translation: "A coffee, please." } : line);
+      const model = client([{ text: cafe(english) }, { text: cafe(english) }]);
+      const result = await generateLessonContent(hindi, model);
+      expect(model.contents).toHaveLength(2);
+      expect(result.segments.length).toBeGreaterThan(0);
+    });
+  });
+
   it("repairs one malformed response, then accepts the next lesson", async () => {
     const model = client([
       { text: "not json" },
