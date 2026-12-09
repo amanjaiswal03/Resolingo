@@ -401,6 +401,13 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
           try? self?.startMicrophone()
         }
       },
+      center.addObserver(forName: .AVAudioEngineConfigurationChange, object: microphone, queue: .main) { [weak self] _ in
+        // The engine stopped itself because the input changed. Drop the answer being recorded,
+        // since its buffers have the old format, and tap the new input.
+        guard let self, self.sessionId == sessionId else { return }
+        self.resetWindow()
+        try? self.startMicrophone()
+      },
       center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] event in
         guard let self else { return }
         let began = (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue
@@ -471,8 +478,24 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
   /// Refresh the input tap without stopping the engine, so a locked screen can still record.
   private func startMicrophone() throws {
     let input = microphone.inputNode
-    let format = input.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceCheckError.unavailable }
+    // The hardware side of the input. A tap whose sample rate differs from it makes
+    // AVAudioEngine raise an Objective-C exception, which ends the app. After a route
+    // or sample-rate change (Bluetooth, another audio player, the session being set
+    // again) the engine can still report the old rate until it is reset.
+    let hardware = input.inputFormat(forBus: 0)
+    guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw VoiceCheckError.unavailable }
+    var format = input.outputFormat(forBus: 0)
+    if format.sampleRate != hardware.sampleRate {
+      if microphoneTap {
+        input.removeTap(onBus: 0)
+        microphoneTap = false
+      }
+      if microphone.isRunning { microphone.stop() }
+      microphone.reset()
+      format = input.outputFormat(forBus: 0)
+    }
+    guard format.sampleRate > 0, format.channelCount > 0,
+          format.sampleRate == input.inputFormat(forBus: 0).sampleRate else { throw VoiceCheckError.unavailable }
     if microphoneTap {
       input.removeTap(onBus: 0)
       microphoneTap = false
@@ -998,13 +1021,21 @@ private final class LessonVoiceCheck: NSObject, AVAudioPlayerDelegate {
     if !audio.play() { endFeedback(resume: true) }
   }
 
+  // AVAudioPlayer does not promise which thread calls its delegate. All feedback state
+  // lives on the main queue, so finish there, never alongside a main-queue update.
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    if chimeAudio === player { finishChime() }
-    if feedbackAudio === player { endFeedback(resume: true) }
+    DispatchQueue.main.async { [weak self] in self?.playerFinished(player) }
   }
 
   func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
-    if chimeAudio === player { finishChime() }
+    DispatchQueue.main.async { [weak self] in self?.playerFinished(player) }
+  }
+
+  private func playerFinished(_ player: AVAudioPlayer) {
+    if chimeAudio === player {
+      finishChime()
+      return
+    }
     if feedbackAudio === player { endFeedback(resume: true) }
   }
 
