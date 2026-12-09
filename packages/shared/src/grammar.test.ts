@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   disambiguateTranslation,
+  grammarPacing,
   grammarPromptsAreClear,
   grammarTopics,
   selectGrammarTopic,
@@ -138,10 +139,11 @@ describe("grammar lessons", () => {
     const rule = parsed.segments.findIndex((item) => item.phase === "rule");
     const anchor = parsed.segments.findIndex((item) => item.phase === "answer" && item.text === "Ich bin müde.");
     const later = parsed.segments.findIndex((item) => item.phase === "review" && item.text === "Ich bin müde.");
-    expect(parsed.segments.slice(0, notice).filter((item) => item.kind === "example")).toHaveLength(4);
+    // Each of the four examples is said, explained, then said again for the learner to repeat, all before the rule.
+    expect(parsed.segments.slice(0, notice).filter((item) => item.kind === "example")).toHaveLength(8);
+    expect(anchor).toBeLessThan(notice);
     expect(parsed.segments.filter((item) => item.phase === "breakdown").map((item) => lessonDisplayText(item.text)).join(" ")).toMatch(/word itself changes/);
     expect(rule).toBeGreaterThan(notice);
-    expect(anchor).toBeGreaterThan(rule);
     expect(parsed.segments.slice(anchor + 1, later).some((item) => item.phase === "answer" && item.text === "Du bist müde.")).toBe(true);
     expect(parsed.segments.filter((item) => item.phase === "answer").length).toBeGreaterThanOrEqual(7);
     expect(parsed.segments.filter((item) => item.phase === "answer").map((item) => item.text)).toContain("Es ist bereit.");
@@ -177,14 +179,17 @@ describe("grammar lessons", () => {
     }
   });
 
-  it("models the hook once up front, says it again before the first try, and speaks German stems and endings in German", () => {
+  it("says the hook, explains it, has the learner repeat after the teacher, and speaks German stems and endings in German", () => {
     const { segments } = lessonFor("de-present");
     const hook = segments.find((segment) => segment.kind === "example" && segment.phase === "hook")!;
     const heard = segments.filter((segment) => segment.kind === "example" && segment.text === hook.text);
-    expect(heard.map((segment) => segment.phase)).toEqual(["hook", "worked"]);
+    expect(heard.map((segment) => segment.phase)).toEqual(["hook", "hook"]);
+    expect(hook.pauseAfterMs).toBeUndefined();
     expect(segments[segments.indexOf(hook) + 1]?.text).toBe('That means "I make coffee".');
     const replay = segments.indexOf(heard[1]!);
-    expect(segments[replay + 1]?.text).toBe("Now you say it: I make coffee.");
+    expect(segments[replay - 1]?.text).toBe("Repeat after me.");
+    expect(heard[1]?.pauseAfterMs).toBeGreaterThan(0);
+    expect(segments[replay + 1]).toMatchObject({ kind: "drill", phase: "answer", text: hook.text });
     expect(firstTriesFollowModels(segments)).toBe(true);
     const stemLine = segments.find((segment) => segment.phase === "rule")!;
     const spans = speechSpans(stemLine.text, stemLine.language);
@@ -220,14 +225,15 @@ describe("grammar lessons", () => {
     }, { topic, level: "A1", nativeLanguage: "en-US", targetLanguage: "fr-FR" });
     const segments = GeneratedLessonSchema.parse(lesson).segments;
     const models = segments.filter((segment) => segment.kind === "example" && segment.phase !== "worked");
-    // Three distinct models up front. Each is said again right before the learner first says it,
-    // and the fourth drill is shown as a worked example before it is asked.
-    expect(models.map((segment) => segment.text)).toEqual(["Je parle.", "Tu parles.", "Il parle."]);
+    // Three distinct models up front. Each is said, explained, and said again for the learner to repeat.
+    // The fourth drill is new, so it is taught the same way before it is ever asked from its meaning.
+    expect(models.map((segment) => segment.text)).toEqual(["Je parle.", "Je parle.", "Tu parles.", "Tu parles.", "Il parle.", "Il parle."]);
     expect(segments.filter((segment) => segment.kind === "example" && segment.phase === "worked").map((segment) => segment.text))
-      .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
+      .toEqual(["Nous parlons.", "Nous parlons."]);
     expect(firstTriesFollowModels(segments)).toBe(true);
+    // After the rule, the modeled lines come back from their meaning.
     expect(segments.filter((segment) => segment.phase === "answer").map((segment) => segment.text))
-      .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
+      .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
     const rule = segments.find((segment) => lessonDisplayText(segment.text).startsWith("Keep parl- and add"))!;
     expect(speechSpans(rule.text, rule.language).filter((span) => span.language === "fr-FR").map((span) => span.text.trim()))
       .toEqual(["parl-", "-e", "parler"]);
@@ -261,16 +267,70 @@ describe("grammar lessons", () => {
     const a1 = build("A1");
     const c1 = build("C1");
     expect(a1[0]?.text).toBe(source.goal);
-    expect(a1.filter((part) => part.phase === "answer")).toHaveLength(5);
-    expect(c1.filter((part) => part.phase === "answer")).toHaveLength(5);
+    // Three examples repeated after the teacher, then five drills after the rule.
+    expect(a1.filter((part) => part.phase === "answer")).toHaveLength(8);
+    expect(c1.filter((part) => part.phase === "answer")).toHaveLength(8);
     expect(a1.find((part) => part.phase === "practice")?.pauseAfterMs).toBeGreaterThan(c1.find((part) => part.phase === "practice")!.pauseAfterMs!);
     expect(a1.find((part) => part.phase === "notice" && part.kind === "drill")?.pauseAfterMs)
       .toBeGreaterThan(c1.find((part) => part.phase === "notice" && part.kind === "drill")!.pauseAfterMs!);
     expect(a1.filter((part) => part.phase === "usage").map((part) => part.text)).toEqual(["With a friend, use the informal form."]);
-    // Each application is new, so it is said first and then asked: one model and one answer each.
+    // Each application is new, so the teacher says it, explains it, and says it again for the learner to repeat.
     expect(c1.filter((part) => part.phase === "recombine" && part.language === "fr-FR" && part.kind === "drill")).toHaveLength(2);
-    expect(c1.filter((part) => part.phase === "recombine" && part.kind === "example")).toHaveLength(2);
+    expect(c1.filter((part) => part.phase === "recombine" && part.kind === "example")).toHaveLength(4);
     expect(firstTriesFollowModels(a1) && firstTriesFollowModels(c1)).toBe(true);
     expect(grammarPromptsAreClear(a1) && grammarPromptsAreClear(c1)).toBe(true);
+  });
+  it("breaks long sentences into pieces from the end at lower levels, says and explains each piece, and skips pieces at B2", () => {
+    const topic = grammarTopics("de-DE", "A2").find((item) => item.id === "de-modals")!;
+    const source = {
+      title: "Modal verbs",
+      goal: "Say what you have to do.",
+      hook: {
+        text: "Ich muss heute lange arbeiten.", translation: "I have to work late today.",
+        chunks: [{ text: "lange arbeiten", translation: "work late" }, { text: "heute lange arbeiten", translation: "work late today" }],
+      },
+      examples: [
+        {
+          text: "Du musst morgen früh aufstehen.", translation: "You have to get up early tomorrow.",
+          // A piece that is not cut from its own sentence is never drilled.
+          chunks: [{ text: "früh aufstehen", translation: "get up early" }, { text: "Kaffee trinken", translation: "drink coffee" }],
+        },
+        { text: "Er kann sehr gut kochen.", translation: "He can cook very well." },
+        { text: "Wir wollen ins Kino gehen.", translation: "We want to go to the cinema." },
+      ],
+      noticeCue: "Where does the second verb go?",
+      notice: "The second verb goes to the end.",
+      rule: "The modal is second and the other verb goes to the end.",
+      drills: [{ answer: "Sie kann gut schwimmen.", translation: "She can swim well." }],
+    };
+    const build = (level: "A2" | "B2") => shapeGrammarLesson(source, { topic, level, nativeLanguage: "en-US", targetLanguage: "de-DE" })!.segments;
+    const a2 = build("A2");
+    expect(a2.every((segment) => segment.speaker === "teacher")).toBe(true);
+    // The teacher says the piece, explains it, asks the learner to repeat, says it again, then once more after the pause.
+    const piece = a2.findIndex((segment) => segment.phase === "buildup" && segment.kind === "example" && segment.text === "lange arbeiten");
+    expect(a2[piece]?.pauseAfterMs).toBeUndefined();
+    expect(lessonDisplayText(a2[piece + 1]!.text)).toBe('lange arbeiten means "work late".');
+    expect(a2[piece + 1]?.text).toContain("[[lang:de-DE]]lange arbeiten[[/lang]]");
+    expect(a2[piece + 2]?.text).toBe("Repeat after me.");
+    expect(a2[piece + 3]).toMatchObject({ kind: "example", text: "lange arbeiten" });
+    expect(a2[piece + 3]?.pauseAfterMs).toBeGreaterThan(0);
+    expect(a2[piece + 4]).toMatchObject({ kind: "drill", text: "lange arbeiten" });
+    // Pieces come only after the whole sentence was said and explained, and the whole sentence is repeated last.
+    const hook = a2.findIndex((segment) => segment.phase === "hook" && segment.kind === "example");
+    expect(lessonDisplayText(a2[hook + 1]!.text)).toBe('That means "I have to work late today".');
+    expect(hook).toBeLessThan(piece);
+    const pieces = a2.filter((segment) => segment.phase === "buildup" && segment.kind === "drill").map((segment) => segment.text);
+    expect(pieces).not.toContain("Kaffee trinken");
+    expect(pieces.slice(0, 3)).toEqual(["lange arbeiten", "heute lange arbeiten", "früh aufstehen"]);
+    // A2 breaks down at most three sentences, so the fourth example is said whole.
+    expect(pieces.some((text) => text.includes("Kino"))).toBe(false);
+    expect(firstTriesFollowModels(a2)).toBe(true);
+    expect(grammarPromptsAreClear(a2)).toBe(true);
+    // B2 says every sentence whole.
+    const b2 = build("B2");
+    expect(b2.some((segment) => segment.phase === "buildup")).toBe(false);
+    expect(firstTriesFollowModels(b2)).toBe(true);
+    expect(grammarPacing.A1.buildups).toBeGreaterThan(grammarPacing.B1.buildups);
+    expect(grammarPacing.B2.buildups + grammarPacing.C1.buildups).toBe(0);
   });
 });

@@ -61,7 +61,8 @@ const SYSTEM_INSTRUCTION = [
   "Each dialogue line has speaker (speakerA or speakerB), text, translation, and a BCP-47 language code. Include one phrases entry per practised line in dialogue order, with the exact same speaker and text. Practise all lines unless a learner role is assigned.",
   "Each practised phrase has a short teaching note on meaning or use. A line of four or more words has chunks: one or two pieces taken from the end of the line, growing toward the whole line, each with its own translation. Give a gloss only for a word the learner has not met before.",
   "Translate the exact text of every line and chunk. Keep each noun and other content word the translation promises in the model answer. A short piece carries only its own meaning, never the meaning of its full line.",
-  "Keep teaching notes short and conversational. An optional usageTip is one reliable observation that helps the learner use what they just heard, such as when the same wording sounds polite. Skip trivia, stereotypes, and extra vocabulary. Notes and transitions before a model invite listening only.",
+  "Keep teaching notes short and conversational. An optional usageTip is one reliable observation that helps the learner use what they just heard, such as when the same wording sounds polite. Skip trivia, stereotypes, and extra vocabulary. Notes and transitions never ask the learner to speak.",
+  "The lesson plays the whole conversation once with no narrator between the lines, so welcome and afterDialogue never translate or explain single lines. Then it goes line by line: the speaker says the line, the teacher explains what it means with that line's note, the teacher asks the learner to repeat after the speaker, the speaker says it again, the learner says it, and the speaker says it once more. A note explains the line the learner has just heard.",
   "A recombination changes one small detail of a taught line, such as the object or the time, and keeps the rest.",
   "When a line repeats a phrase the learner already knows, or differs by one small word at most, set known: true on that line. Prefer new lines, and keep at least three turns new. Never refer to earlier lessons inside the dialogue.",
   "When the learner's last grammar point is given, use it naturally in at least one line, and return grammarLink with line (that exact dialogue text) and note (one or two teaching-language sentences pointing out the pattern).",
@@ -110,6 +111,8 @@ const PHRASE_INSTRUCTION = [
 const GRAMMAR_INSTRUCTION = [
   "You are Resolingo's grammar teacher. You teach one pattern well: show it, let the learner notice it, explain it, break it down, then drill it from guided to free with spaced recall.",
   "Return only a JSON object for a lesson spoken by one teacher. Do not write a dialogue and do not use speakerA or speakerB as speakers.",
+  "The teacher is a narrator who guides the learner through one grammar rule with examples. Each example, drill, and recombination is one sentence the learner could say on its own. Never write an exchange between people: no question followed by its answer, no reply from another person, and no back-and-forth from one example to the next.",
+  "For each new sentence the teacher says it, explains what it means, breaks a long one into pieces from the end at lower levels, then asks the learner to repeat after them. When the request asks for chunks, each piece is cut word for word from the end of its own sentence and has its own translation.",
   "Teach only the narrow use named in the assigned grammar topic. Follow the learner level and the example and drill limits in the request. Use one practical outcome with familiar vocabulary.",
   "Fields: title, topic, summary, goal, speakerNames, hook, examples, noticeCue, notice, rule, breakdown, drills, recombinations, checks, closing, and targetTerms. Optional: bridge, and one usageTip or mnemonic.",
   "Use four short target-language examples with translations that isolate the same pattern. Ask the learner to notice one concrete change they have heard, then explain it simply.",
@@ -364,9 +367,12 @@ export async function generateLessonContent(
         : focus.mode === "reinforce"
           ? "Consolidation: start with familiar vocabulary. Contrast one likely point of confusion, provide a short model, and bring it back later with one changed detail."
           : "Application: move quickly through the familiar model. Give the learner room to decide what to say in a different plausible situation and connect it to the same grammar or communicative purpose.",
-      stretch
-        ? "Make the partner's replies natural and brief. Reuse familiar high-frequency words, and introduce only the few new words this situation needs."
-        : "Use the ordinary version of the assigned scene. Make the partner's replies natural and brief.",
+      // A grammar lesson has no partner: the scene is only the setting for the teacher's examples.
+      input.type === "grammar"
+        ? `${stretch ? "Reuse familiar high-frequency words, and introduce only the few new words this situation needs." : "Use the ordinary version of the assigned scene."} The scene is only the setting for the teacher's examples. Do not write the other person's replies or any exchange: every example is a sentence the learner would say there.`
+        : stretch
+          ? "Make the partner's replies natural and brief. Reuse familiar high-frequency words, and introduce only the few new words this situation needs."
+          : "Use the ordinary version of the assigned scene. Make the partner's replies natural and brief.",
       ...(input.type === "conversation" ? [
         "After the first exchange, add one low-pressure listening check before breaking down the speakerA lines. Return listenCheck with line (the exact partner line that supplies the answer), cue (one short question in the teaching language asking for a concrete detail or clear intention), and meaning (a brief answer in the teaching language). Use a detail the listener just heard and leave a moment to think.",
       ] : [
