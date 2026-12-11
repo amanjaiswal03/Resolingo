@@ -27,7 +27,7 @@ import {
   sceneChunks,
   sceneSpeechRequest,
   ttsModelChain,
-  ttsTierFor,
+  lineTtsTier,
   wrapPcm16AsWav,
   type LessonSpeaker,
   type SceneChunk,
@@ -177,10 +177,10 @@ async function synthesizeWithGemini(input: {
   delivery: LessonSegment["delivery"];
   level: string;
   targetLanguage: LanguageId;
-  purpose: "lesson" | "feedback" | "preview";
+  tier: TtsTier;
   cloud: () => Promise<{ cachePath: string; durationMs: number }>;
 }): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> {
-  const models = modelsFor(ttsTierFor(input));
+  const models = modelsFor(input.tier);
   const attempt = async (index: number): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> => {
     const model = models[index]!;
     const request = geminiSpeechRequest({
@@ -222,7 +222,7 @@ export async function synthesizeTeacherFeedback(language: LanguageId, text: stri
     delivery,
     level: "C1",
     targetLanguage: language,
-    purpose: "feedback",
+    tier: lineTtsTier({ speaker: segment.speaker, languages: [language], targetLanguage: language, purpose: "feedback" }),
     cloud: () => synthesizeWithCloudTts({ speaker: segment.speaker, language, text, level: "C1", targetLanguage: language }),
   });
   const [audio] = await bucket.file(rendered.cachePath).download();
@@ -341,8 +341,9 @@ async function spanPcm(input: {
   delivery: LessonSegment["delivery"];
   level: string;
   targetLanguage: LanguageId;
+  tier: TtsTier;
 }): Promise<Buffer> {
-  for (const model of modelsFor(ttsTierFor({ ...input, purpose: "lesson" }))) {
+  for (const model of modelsFor(input.tier)) {
     try {
       return await geminiPcm({ ...input, model });
     } catch (error) {
@@ -375,7 +376,7 @@ export async function synthesizePhrasePreview(input: {
     delivery: "clear",
     level: input.level,
     targetLanguage: input.language,
-    purpose: "preview",
+    tier: "flash",
     cloud: () => synthesizeWithCloudTts({
       speaker: "teacher",
       language: input.language,
@@ -400,6 +401,12 @@ export async function synthesizeSegment(input: {
   const delivery = input.segment.delivery ?? "warm";
   const spans = speechSpans(input.segment.text, input.segment.language).filter((span) => /[\p{L}\p{N}]/u.test(span.text));
   const pieces = spans.length > 0 ? spans : [{ language: input.segment.language, text: input.segment.text }];
+  const tier = lineTtsTier({
+    speaker,
+    languages: pieces.map((piece) => piece.language),
+    targetLanguage: input.targetLanguage,
+    purpose: "lesson",
+  });
   if (pieces.length === 1) {
     const piece = pieces[0]!;
     const rendered = await synthesizeWithGemini({
@@ -410,7 +417,7 @@ export async function synthesizeSegment(input: {
       delivery,
       level: input.level,
       targetLanguage: input.targetLanguage,
-      purpose: "lesson",
+      tier,
       cloud: () => synthesizeWithCloudTts({
         speaker,
         language: piece.language,
@@ -445,6 +452,7 @@ export async function synthesizeSegment(input: {
     delivery,
     level: input.level,
     targetLanguage: input.targetLanguage,
+    tier,
   }))), 0), input.segment.pauseAfterMs ?? 0);
   const audioPath = `users/${input.uid}/lessons/${input.lessonId}/segments/${input.segment.id}.wav`;
   const durationMs = pcmDurationMs(pcm.length);

@@ -18,6 +18,7 @@ import {
   sceneSpeechRequest,
   toPlayableAudio,
   ttsModelChain,
+  lineTtsTier,
   ttsTierFor,
   wrapPcm16AsWav,
 } from "./speech.js";
@@ -403,6 +404,13 @@ describe("Flash or Flash-Lite per line", () => {
     expect(ttsTierFor({ ...lesson, speaker: "teacher", language: "sv-SE" })).toBe("flash");
     expect(ttsTierFor({ ...lesson, speaker: "teacher", language: "zh-TW" })).toBe("flash");
     expect(ttsTierFor({ purpose: "feedback", speaker: "teacher", language: "sv-SE", targetLanguage: "sv-SE" })).toBe("flash");
+  });
+
+  it("keeps a mixed tutor line on one model so the voice does not change mid-sentence", () => {
+    expect(lineTtsTier({ ...lesson, speaker: "teacher", languages: ["en-US"] })).toBe("lite");
+    expect(lineTtsTier({ ...lesson, speaker: "teacher", languages: ["en-US", "de-DE", "en-US"] })).toBe("flash");
+    expect(lineTtsTier({ ...lesson, speaker: "teacher", languages: ["en-US", "sv-SE"] })).toBe("flash");
+    expect(lineTtsTier({ ...lesson, speaker: "teacher", languages: [] })).toBe("flash");
   });
 
   it("tries Lite first, then Flash, and can switch Lite off", () => {

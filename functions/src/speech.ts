@@ -201,6 +201,23 @@ export function ttsTierFor(input: {
 }
 
 /**
+ * One model per line. A tutor line that mixes the learner's language with the
+ * target language is split into pieces, and giving those pieces different models
+ * could change the voice mid-sentence, so the whole line uses Lite only when
+ * every piece would.
+ */
+export function lineTtsTier(input: {
+  speaker: LessonSpeaker;
+  languages: LanguageId[];
+  targetLanguage: LanguageId;
+  purpose: "lesson" | "feedback" | "preview";
+}): TtsTier {
+  if (input.languages.length === 0) return "flash";
+  const lite = input.languages.every((language) => ttsTierFor({ ...input, language }) === "lite");
+  return lite ? "lite" : "flash";
+}
+
+/**
  * Models to try, in order, before Cloud TTS. A Lite line that fails or runs long
  * is tried once on Flash, so the Gemini voice is kept whenever either model works.
  */
