@@ -68,7 +68,9 @@ describe("lesson prompts", () => {
     expect(prompt).toContain("complete, realistic conversation of 4 or 5 turns");
     expect(prompt).toContain("never ends on an open question");
     expect(prompt).toContain("at most 13 words per turn");
-    expect(prompt).toContain("Every line of four or more words has chunks");
+    expect(prompt).toContain("Only the longest line of 5 or more words is broken into pieces");
+    expect(prompt).toContain("learnerRole is speakerA or speakerB");
+    expect(prompt).toContain("Never repeat the translation in the note");
     expect(prompt).toContain("Include one recombination");
     expect(prompt).toContain("no earlier phrases yet");
     expect(prompt).not.toContain("grammarLink with line");

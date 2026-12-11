@@ -25,16 +25,21 @@ export type ReviewSlot = { item: number; gap: number; afterItem: number };
  * A conversation is four or five complete turns, and every turn is practised.
  * reviews caps the spaced recalls of earlier turns; roleplayPasses is how many
  * parts of the conversation the learner takes over at the end.
+ * buildups is how many turns are broken into pieces from the end before the
+ * learner says them (the longest ones), and buildupWords the shortest turn
+ * that is. Every other turn is repeated whole. Breaking every turn down made
+ * lessons run eight to nine minutes with half the time on pieces.
  */
 export const conversationPacing = {
-  A1: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 10, variation: true, reviews: 3, roleplayPasses: 1, thinkMs: 2_000, listenMs: 650 },
-  A2: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 13, variation: true, reviews: 3, roleplayPasses: 1, thinkMs: 1_500, listenMs: 500 },
-  B1: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 18, variation: true, reviews: 3, roleplayPasses: 1, thinkMs: 1_000, listenMs: 350 },
-  B2: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 23, variation: true, reviews: 3, roleplayPasses: 1, thinkMs: 750, listenMs: 250 },
-  C1: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 28, variation: true, reviews: 3, roleplayPasses: 1, thinkMs: 500, listenMs: 250 },
+  A1: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 10, variation: true, reviews: 2, roleplayPasses: 1, thinkMs: 2_000, listenMs: 650, buildups: 2, buildupWords: 4 },
+  A2: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 13, variation: true, reviews: 2, roleplayPasses: 1, thinkMs: 1_500, listenMs: 500, buildups: 1, buildupWords: 5 },
+  B1: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 18, variation: true, reviews: 2, roleplayPasses: 1, thinkMs: 1_000, listenMs: 350, buildups: 1, buildupWords: 7 },
+  B2: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 23, variation: true, reviews: 2, roleplayPasses: 1, thinkMs: 750, listenMs: 250, buildups: 0, buildupWords: 0 },
+  C1: { turns: 5, minTurns: 3, phrases: 5, wordsPerTurn: 28, variation: true, reviews: 2, roleplayPasses: 1, thinkMs: 500, listenMs: 250, buildups: 0, buildupWords: 0 },
 } as const satisfies Record<CefrLevel, {
   turns: number; minTurns: number; phrases: number; wordsPerTurn: number; variation: boolean;
   reviews: number; roleplayPasses: number; thinkMs: number; listenMs: number;
+  buildups: number; buildupWords: number;
 }>;
 
 export const MAX_BUILDUP_CHUNKS = 3;
@@ -651,7 +656,9 @@ function explained(phrase: PimsleurPhrase, teaching: LanguageId): string {
   const note = phrase.note?.trim() && meaningOf(phrase.note) !== meaning ? phrase.note.trim() : undefined;
   if (note && (!meaning || cites(note, meaning))) return note;
   if (!meaning) return "";
-  return (note ? `${note} “${meaning}.”` : line(teaching, "thatMeans", { meaning })).slice(0, 900);
+  // The meaning comes first, then what is worth noticing about it.
+  const means = line(teaching, "thatMeans", { meaning });
+  return (note ? `${means} ${note}` : means).slice(0, 900);
 }
 
 function clean(text: string, names: SpeakerNames): string {
@@ -682,6 +689,8 @@ export function arrangePimsleur(input: {
   /** Curriculum dialogues teach the learner's part and model the partner's replies. */
   practiceSpeaker?: "speakerA" | "speakerB";
   listenCheck?: { cue: string; meaning: string };
+  /** The part the learner would play in real life, such as the customer. The role-play gives them this part. */
+  learnerRole?: "speakerA" | "speakerB";
 }): LessonSegment[] {
   const pacing = conversationPacing[input.level];
   const { cues, names, nativeLanguage, targetLanguage } = input;
@@ -804,6 +813,13 @@ export function arrangePimsleur(input: {
   const linked = input.grammarLink && plans.some((plan) => normalizeChunk(plan.phrase.text) === normalizeChunk(input.grammarLink!.text));
   if (input.grammarLink && !linked) narrate(input.grammarLink.note, "link", "explanation", pacing.listenMs);
 
+  // Only the longest new turns, up to the level's limit, are broken into pieces: the ones the model
+  // gave pieces for first, since those come with their meanings. The rest are repeated whole.
+  const authored = (plan: (typeof fresh)[number]) => (plan.chunks.length > 0 ? 1 : 0);
+  const builds = new Set(fresh
+    .filter((plan) => pacing.buildups > 0 && spokenWords(plan.phrase).length >= pacing.buildupWords)
+    .sort((left, right) => authored(right) - authored(left) || spokenWords(right.phrase).length - spokenWords(left.phrase).length)
+    .slice(0, pacing.buildups));
   // Practise each new turn, with spaced recalls of earlier turns slotted between them.
   const slots = scheduleReviewSlots(fresh.length, pacing.reviews);
   let builtUp = false;
@@ -823,7 +839,7 @@ export function arrangePimsleur(input: {
     const meaning = explained(phrase, nativeLanguage);
     if (meaning) narrate(meaning, "breakdown", "explanation", pacing.listenMs);
     linkNote(phrase.text);
-    const pieces = buildupPieces(phrase, chunks);
+    const pieces = builds.has(plan) ? buildupPieces(phrase, chunks) : [];
     if (pieces.length > 0) {
       // Build it up from the end, each piece in the same pattern, then the whole line after the speaker.
       if (!builtUp) narrate(cues.buildup, "buildup");
@@ -860,10 +876,14 @@ export function arrangePimsleur(input: {
     echo(variation, "recombine");
   }
 
-  // Hear the whole exchange again, then take one part of it from memory.
-  narrate(cues.again, "closing");
-  for (const item of lines) play(item, "closing", "dialogue");
-  for (const role of roleplayRoles(plans, fresh, pacing.roleplayPasses)) {
+  // Take one part of the exchange from memory. The role-play replays the other part,
+  // so the whole conversation is only played again on its own when there is no role-play.
+  const roles = roleplayRoles(plans, fresh, pacing.roleplayPasses, input.practiceSpeaker ?? input.learnerRole);
+  if (roles.length === 0) {
+    narrate(cues.again, "closing");
+    for (const item of lines) play(item, "closing", "dialogue");
+  }
+  for (const role of roles) {
     narrate(line(nativeLanguage, "roleIntro", { name: role === "speakerA" ? names.speakerA : names.speakerB }), "roleplay");
     for (const item of lines) {
       const plan = plans.find((candidate) => normalizeChunk(candidate.phrase.text) === normalizeChunk(stripVocatives(item.text, names)));
@@ -875,17 +895,22 @@ export function arrangePimsleur(input: {
   return enforcePromptAnswers(segments).map((segment) => ({ ...segment, text: clean(segment.text, names) || segment.text }));
 }
 
-/** The part with the most new lines first. A second pass takes the other part. */
+/**
+ * The learner's own part first, such as the customer rather than the waiter,
+ * then the part with the most new lines. A second pass takes the other part.
+ */
 function roleplayRoles(
   plans: Array<{ phrase: PimsleurPhrase }>,
   fresh: Array<{ phrase: PimsleurPhrase }>,
   passes: number,
+  learnerRole?: "speakerA" | "speakerB",
 ): Array<"speakerA" | "speakerB"> {
   const count = (speaker: "speakerA" | "speakerB", list: Array<{ phrase: PimsleurPhrase }>) =>
     list.filter((plan) => plan.phrase.speaker === speaker).length;
+  const own = (speaker: "speakerA" | "speakerB") => (speaker === learnerRole ? 1 : 0);
   const roles = (["speakerA", "speakerB"] as const)
     .filter((speaker) => count(speaker, plans) > 0)
-    .sort((left, right) => count(right, fresh) - count(left, fresh) || count(right, plans) - count(left, plans));
+    .sort((left, right) => own(right) - own(left) || count(right, fresh) - count(left, fresh) || count(right, plans) - count(left, plans));
   return roles.slice(0, Math.max(0, passes));
 }
 
@@ -1230,6 +1255,7 @@ export function shapePimsleurLesson(value: unknown, context: {
     ...(intro.length > 0 ? { intro } : {}),
     ...(context.practiceSpeaker ? { practiceSpeaker: context.practiceSpeaker } : {}),
     ...(listenCheck ? { listenCheck } : {}),
+    ...(record.learnerRole === "speakerA" || record.learnerRole === "speakerB" ? { learnerRole: record.learnerRole } : {}),
     seed: hashSeed(title),
   });
   if (!arranged.some((segment) => segment.phase === "answer")) return null;
