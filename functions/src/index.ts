@@ -25,7 +25,9 @@ export const generateLessonTask = onTaskDispatched({
   region: REGION,
   secrets: [EXPO_ACCESS_TOKEN],
   retryConfig: { maxAttempts: 3, minBackoffSeconds: 10, maxBackoffSeconds: 120 },
-  rateLimits: { maxConcurrentDispatches: 8, maxDispatchesPerSecond: 4 },
+  // 16 lessons at once, each rendering TTS_CONCURRENCY clips. Gemini TTS on Vertex runs on
+  // dynamic shared quota (no per-project cap), so watch gemini_tts_fallback 429s before going higher.
+  rateLimits: { maxConcurrentDispatches: 16, maxDispatchesPerSecond: 4 },
   memory: "1GiB",
   timeoutSeconds: 900,
 }, async (request) => {
