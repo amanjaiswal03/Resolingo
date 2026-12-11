@@ -438,7 +438,7 @@ export async function renderLessonAudio(input: {
   synthesizeGemini: () => Promise<{ data: string; mimeType?: string }>;
   cloud: () => Promise<{ cachePath: string; durationMs: number }>;
   onGeminiError?: (error: unknown) => void;
-}): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3"; engine: "gemini" | "cloud-tts" }> {
+}): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3"; engine: "gemini" | "cloud-tts"; bytes?: Buffer }> {
   const cached = await input.load(input.request.cachePath);
   if (cached) return { cachePath: input.request.cachePath, durationMs: cached.durationMs, extension: "wav", engine: "gemini" };
   try {
@@ -451,7 +451,8 @@ export async function renderLessonAudio(input: {
     }
     const cachePath = audio.extension === "wav" ? input.request.cachePath : input.request.cachePath.replace(/\.wav$/, ".mp3");
     await input.store(cachePath, audio.bytes, audio.contentType, audio.durationMs);
-    return { cachePath, durationMs: audio.durationMs, extension: audio.extension, engine: "gemini" };
+    // The new clip's bytes come back too, so a caller that adds a pause or joins clips need not download it again.
+    return { cachePath, durationMs: audio.durationMs, extension: audio.extension, engine: "gemini", bytes: audio.bytes };
   } catch (error) {
     input.onGeminiError?.(error);
     const fallback = await input.cloud();

@@ -20,9 +20,10 @@ import {
   warmupReviewKeys,
 } from "@resolingo/shared";
 import { logger } from "firebase-functions";
-import { DAILY_LIMIT, MAX_TASK_ATTEMPTS, REGION } from "./config.js";
+import { DAILY_LIMIT, MAX_TASK_ATTEMPTS, REGION, TTS_CONCURRENCY } from "./config.js";
+import { mapConcurrent, throttledProgress, ttsConcurrency } from "./concurrency.js";
 import { adminFunctions, db } from "./firebase.js";
-import { addAcceptedAnswers } from "./accepted-answers.js";
+import { addAcceptedAnswers, withAcceptedAnswers } from "./accepted-answers.js";
 import { createVertexLessonClient, geminiModel, generateLessonContent } from "./gemini.js";
 import { sendUserPush } from "./push.js";
 import { withoutReservation } from "./quota.js";
@@ -101,16 +102,13 @@ function validateLessonLanguages(
   }
 }
 
-async function mapConcurrent<T, R>(items: T[], limit: number, mapper: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++;
-      results[index] = await mapper(items[index]!, index);
-    }
-  }));
-  return results;
+// After the audio is done, artwork still being drawn gets this long before the lesson ships without it.
+const ARTWORK_GRACE_MS = 2_000;
+
+function settleWithin<T>(promise: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ done: false }>((resolve) => { timer = setTimeout(() => resolve({ done: false }), ms); });
+  return Promise.race([promise.then((value) => ({ done: true as const, value })), timeout]).finally(() => clearTimeout(timer));
 }
 
 export async function processLessonJob(payload: JobPayload, retryCount: number): Promise<void> {
@@ -145,6 +143,7 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
   // The welcome lesson is a gift: it never takes one of the day's lessons.
   const welcome = plan?.kind === "welcome";
   const learnerName = learnerFirstName(user);
+  const jobStarted = Date.now();
 
   try {
     let phrase: {
@@ -225,19 +224,21 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       content.segments = voiced.segments;
     }
     validateLessonLanguages(content, nativeLanguage, targetLanguage);
-    // Other correct wordings for answers said aloud. Never holds up or fails the lesson.
-    content.segments = await addAcceptedAnswers(
+    // Other correct wordings for answers said aloud. Never holds up or fails the lesson:
+    // it runs beside the audio, which does not depend on it, and is merged in at the end.
+    const acceptedAnswers = addAcceptedAnswers(
       content.segments,
       { nativeLanguage, targetLanguage, level, model: geminiModel() },
       createVertexLessonClient(),
-    );
+    ).catch(() => content.segments);
     const title = visibleLessonText(content.title);
     const topic = visibleLessonText(content.topic);
     const summary = visibleLessonText(content.summary);
     content.title = title;
     content.topic = topic;
     content.summary = summary;
-    await lessonRef.update({
+    // The audio starts while this write is in flight.
+    const scriptSaved = lessonRef.update({
       title,
       topic,
       ...(content.conversationSkill ? { conversationSkill: content.conversationSkill } : {}),
@@ -253,32 +254,13 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       progress: 40,
       updatedAt: FieldValue.serverTimestamp(),
     });
+    // Awaited with the audio below. Until then, a failure must not surface as an unhandled rejection.
+    scriptSaved.catch(() => undefined);
 
     // Artwork is drawn while the audio renders and never holds up or fails the lesson.
     const artwork = createLessonArtwork({ uid: payload.uid, lessonId: payload.lessonId, type, topic });
-    let completedSegments = 0;
-    const units = lessonAudioUnits(content.segments as LessonSegment[]);
-    const rendered = await mapConcurrent(units, 4, async (unit) => {
-      const synthesized = unit.kind === "teacher"
-        ? [await synthesizeSegment({ uid: payload.uid, lessonId: payload.lessonId, level, targetLanguage, segment: unit.segment })]
-        : await synthesizeScene({
-          uid: payload.uid,
-          lessonId: payload.lessonId,
-          level,
-          targetLanguage,
-          segments: unit.segments,
-          names: content.speakerNames,
-        });
-      completedSegments += synthesized.length;
-      await lessonRef.update({
-        progress: 40 + Math.round((completedSegments / content.segments.length) * 55),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      return synthesized;
-    });
-    const segments = rendered.flat();
-    const artworkPath = await artwork;
-    const listening = await Promise.all((content.curriculumReview?.listening ?? []).map(async (task, index) => {
+    // The listening checks are a handful of short clips: they render beside the lesson audio, not after it.
+    const listeningAudio = Promise.all((content.curriculumReview?.listening ?? []).map(async (task, index) => {
       try {
         const clip = await synthesizeSegment({
           uid: payload.uid, lessonId: payload.lessonId, level, targetLanguage,
@@ -290,6 +272,36 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
         return task;
       }
     }));
+    let completedSegments = 0;
+    const progress = throttledProgress((value) => lessonRef.update({
+      progress: value,
+      updatedAt: FieldValue.serverTimestamp(),
+    }), 1_500);
+    const units = lessonAudioUnits(content.segments as LessonSegment[]);
+    const audioStarted = Date.now();
+    const rendered = await mapConcurrent(units, ttsConcurrency(TTS_CONCURRENCY.value()), async (unit) => {
+      const synthesized = unit.kind === "teacher"
+        ? [await synthesizeSegment({ uid: payload.uid, lessonId: payload.lessonId, level, targetLanguage, segment: unit.segment })]
+        : await synthesizeScene({
+          uid: payload.uid,
+          lessonId: payload.lessonId,
+          level,
+          targetLanguage,
+          segments: unit.segments,
+          names: content.speakerNames,
+        });
+      completedSegments += synthesized.length;
+      progress.report(40 + Math.round((completedSegments / content.segments.length) * 55));
+      return synthesized;
+    });
+    const audioMs = Date.now() - audioStarted;
+    const [listening, answered] = await Promise.all([listeningAudio, acceptedAnswers, scriptSaved]);
+    const segments = withAcceptedAnswers(rendered.flat(), answered);
+    content.segments = withAcceptedAnswers(content.segments, answered);
+    // Artwork is decoration: if it is still being drawn, the lesson ships now and the picture is added after.
+    const artworkNow = await settleWithin(artwork, ARTWORK_GRACE_MS);
+    const artworkPath = artworkNow.done ? artworkNow.value : undefined;
+    await progress.settle();
 
     const usageRef = db.doc(`users/${payload.uid}/dailyUsage/${lessonData.quotaDate}`);
     const topicRef = db.doc(`users/${payload.uid}/recentTopics/${topicKey}`);
@@ -357,6 +369,24 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       }, { merge: true });
     });
     if (!published) return;
+    logger.info("lesson_timing", {
+      lessonId: payload.lessonId,
+      type,
+      units: units.length,
+      segments: segments.length,
+      audioMs,
+      totalMs: Date.now() - jobStarted,
+      artworkLate: !artworkNow.done,
+    });
+    const latePicture = artworkNow.done ? Promise.resolve() : artwork.then(async (path) => {
+      if (!path) return;
+      await lessonRef.update({ artworkPath: path, updatedAt: FieldValue.serverTimestamp() });
+    }).catch((error: unknown) => {
+      logger.warn("lesson_artwork_late_failed", {
+        lessonId: payload.lessonId,
+        errorMessage: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+      });
+    });
     await sendUserPush(payload.uid, {
       title: "Your Resolingo lesson is ready",
       body: title,
@@ -364,6 +394,7 @@ export async function processLessonJob(payload: JobPayload, retryCount: number):
       channelId: "lessons",
     });
     logger.info("lesson_ready", { lessonId: payload.lessonId, type });
+    await latePicture;
   } catch (error) {
     logger.error("lesson_failed", {
       lessonId: payload.lessonId,

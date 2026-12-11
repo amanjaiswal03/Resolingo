@@ -30,6 +30,10 @@ export const GEMINI_TTS_LOCATION = defineString("GEMINI_TTS_LOCATION", {
   default: DEFAULT_GEMINI_TTS_LOCATION,
   description: "Vertex location for TTS. global serves gemini-3.8-flash-tts.",
 });
+export const TTS_CONCURRENCY = defineString("TTS_CONCURRENCY", {
+  default: "8",
+  description: "How many lesson clips render at once per lesson (1-24). Lower it if gemini_tts_fallback logs show 429s.",
+});
 export const TTS_VOICE_TIER = defineString("TTS_VOICE_TIER", {
   default: "wavenet",
   description: "Cloud TTS fallback tier when Gemini TTS fails: wavenet (default), standard, neural2, or chirp3",
