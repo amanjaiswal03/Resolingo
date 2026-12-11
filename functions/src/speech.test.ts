@@ -310,6 +310,8 @@ describe("cached synthesis", () => {
     expect(stored).toEqual([request.cachePath]);
     expect(saved.extension).toBe("wav");
     expect(saved.durationMs).toBe(10);
+    // The new clip comes back with its bytes, so a pause can be added without downloading it again.
+    expect(saved.bytes?.subarray(0, 4).toString("ascii")).toBe("RIFF");
     expect(pcmDurationMs(pcm.length)).toBe(10);
 
     const fallback = await renderLessonAudio({

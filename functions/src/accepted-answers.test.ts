@@ -1,6 +1,6 @@
 import type { LessonSegment } from "@resolingo/shared";
 import { describe, expect, it, vi } from "vitest";
-import { addAcceptedAnswers, cleanAccepted, recallAnswers } from "./accepted-answers.js";
+import { addAcceptedAnswers, cleanAccepted, recallAnswers, withAcceptedAnswers } from "./accepted-answers.js";
 import type { LessonModelClient } from "./gemini.js";
 
 vi.mock("firebase-functions", () => ({ logger: { warn: vi.fn() } }));
@@ -54,5 +54,13 @@ describe("accepted answers", () => {
     expect(await addAcceptedAnswers(lesson, input, client("not json"))).toBe(lesson);
     const failing: LessonModelClient = { generateContent: vi.fn().mockRejectedValue(new Error("down")) };
     expect(await addAcceptedAnswers(lesson, input, failing)).toBe(lesson);
+  });
+});
+
+describe("withAcceptedAnswers", () => {
+  it("copies accepted wordings onto rendered segments by id", () => {
+    const rendered = [{ id: "a", text: "x", audioPath: "p/a.wav" }, { id: "b", text: "y", audioPath: "p/b.wav" }];
+    const merged = withAcceptedAnswers(rendered, [{ id: "b", accepted: ["z"] }, { id: "a" }]);
+    expect(merged).toEqual([{ id: "a", text: "x", audioPath: "p/a.wav" }, { id: "b", text: "y", audioPath: "p/b.wav", accepted: ["z"] }]);
   });
 });

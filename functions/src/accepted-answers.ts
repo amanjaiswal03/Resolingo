@@ -149,3 +149,16 @@ export async function addAcceptedAnswers<T extends AnswerSegment>(
     return accepted ? { ...segment, accepted } : segment;
   });
 }
+
+/** Copy the extra accepted wordings onto the rendered segments, matched by id. */
+export function withAcceptedAnswers<T extends { id: string; accepted?: string[] | undefined }>(
+  segments: T[],
+  answered: readonly { id: string; accepted?: string[] | undefined }[],
+): T[] {
+  const byId = new Map(answered.flatMap((segment) => segment.accepted?.length ? [[segment.id, segment.accepted] as const] : []));
+  if (byId.size === 0) return segments;
+  return segments.map((segment) => {
+    const accepted = byId.get(segment.id);
+    return accepted ? { ...segment, accepted } : segment;
+  });
+}
