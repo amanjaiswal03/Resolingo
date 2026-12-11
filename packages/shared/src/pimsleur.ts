@@ -973,10 +973,10 @@ function buildupPieces(phrase: PimsleurPhrase, chunks: ChunkNote[]): ChunkNote[]
  * model's pieces allow: for five words, "der Bahnhof" and "ist der Bahnhof" rather
  * than "Bahnhof" and "der Bahnhof" followed by a jump to all five.
  */
-function evenlySpaced(pieces: ChunkNote[], words: number, size: (piece: ChunkNote) => number): ChunkNote[] {
+export function evenlySpaced<T>(pieces: T[], words: number, size: (piece: T) => number): T[] {
   const keep = MAX_BUILDUP_CHUNKS - 1;
   if (pieces.length <= keep) return pieces;
-  const picked: ChunkNote[] = [];
+  const picked: T[] = [];
   for (let step = 1; step <= keep; step += 1) {
     const target = (words * step) / (keep + 1);
     const best = pieces
