@@ -16,10 +16,12 @@ describe("lesson prompts", () => {
     expect(prompt).toContain("Ordering at a bakery");
     expect(prompt).toContain("One teacher");
     expect(prompt).toContain("no second speaker");
-    expect(prompt).toContain("Give 8 drills");
+    expect(prompt).toContain("Give 7 drills");
     expect(prompt).toContain("breakdown is 2 or 3 short steps");
-    expect(prompt).toContain("recombinations has 2 items");
-    expect(prompt).toContain("about six minutes");
+    expect(prompt).toContain("recombinations has 1 item with");
+    expect(prompt).toContain("about six minutes (five to seven at most)");
+    expect(prompt).toContain("so the only thing that repeats is the rule");
+    expect(prompt).toContain("recap restates the same rule");
     expect(prompt).not.toContain("last conversation");
     expect(prompt).toContain("you, to a friend");
     expect(prompt).toContain("one specific difference");

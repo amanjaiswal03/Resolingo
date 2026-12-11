@@ -15,20 +15,24 @@ import { normalizeSpeakerNames, type SpeakerNames } from "./speakers.js";
 import { grammarMeaning, isEnglish, line, markAddress, mentionsAddress, template, type TeachingKey } from "./teaching.js";
 
 /**
- * Size of one grammar lesson, aimed at five to eight minutes of audio.
- * breakdown is the number of short steps that walk through the forms,
- * reviews caps the spaced recalls between drills, and recombinations and
- * checks are the applications and the questions about the rule at the end.
+ * Size of one grammar lesson, aimed at five to seven minutes of audio.
+ * examples are the modeled sentences (the hook first) that show the rule,
+ * drills the sentences the learner says (the examples, then new ones),
+ * breakdown the short steps that walk through the forms, reviews the spaced
+ * recalls between drills, and recombinations and checks the applications and
+ * the questions about the rule at the end.
  * buildups is how many sentences are broken into pieces from the end before
  * the learner says them, and buildupWords the shortest sentence that is.
  * Higher levels break fewer sentences down, and B2 and C1 none.
+ * Lessons used to run nine to ten minutes with four examples and nine drills
+ * at A1. Fewer, more varied sentences keep the time on the rule itself.
  */
 export const grammarPacing = {
-  A1: { examples: 4, drills: 9, breakdown: 3, reviews: 6, recombinations: 2, checks: 2, words: 10, noticeMs: 5_000, buildups: 4, buildupWords: 4 },
-  A2: { examples: 4, drills: 8, breakdown: 3, reviews: 4, recombinations: 2, checks: 2, words: 13, noticeMs: 4_500, buildups: 3, buildupWords: 5 },
-  B1: { examples: 4, drills: 7, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 18, noticeMs: 4_000, buildups: 2, buildupWords: 7 },
-  B2: { examples: 4, drills: 8, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 23, noticeMs: 3_750, buildups: 0, buildupWords: 0 },
-  C1: { examples: 4, drills: 8, breakdown: 3, reviews: 3, recombinations: 2, checks: 2, words: 28, noticeMs: 3_500, buildups: 0, buildupWords: 0 },
+  A1: { examples: 3, drills: 6, breakdown: 2, reviews: 3, recombinations: 1, checks: 2, words: 10, noticeMs: 5_000, buildups: 2, buildupWords: 4 },
+  A2: { examples: 3, drills: 6, breakdown: 2, reviews: 3, recombinations: 1, checks: 2, words: 13, noticeMs: 4_500, buildups: 2, buildupWords: 5 },
+  B1: { examples: 3, drills: 7, breakdown: 3, reviews: 3, recombinations: 1, checks: 2, words: 18, noticeMs: 4_000, buildups: 1, buildupWords: 7 },
+  B2: { examples: 3, drills: 7, breakdown: 3, reviews: 3, recombinations: 1, checks: 2, words: 23, noticeMs: 3_750, buildups: 0, buildupWords: 0 },
+  C1: { examples: 3, drills: 7, breakdown: 3, reviews: 3, recombinations: 1, checks: 2, words: 28, noticeMs: 3_500, buildups: 0, buildupWords: 0 },
 } as const satisfies Record<CefrLevel, {
   examples: number; drills: number; breakdown: number; reviews: number;
   recombinations: number; checks: number; words: number; noticeMs: number;
@@ -252,6 +256,10 @@ export type GrammarSource = {
   mnemonic: string;
   targetTerms?: string[];
   usageTip?: string;
+  /** The rule once more, as a takeaway, just before the closing. */
+  recap?: string;
+  /** How many sentences the learner says, when not the level's usual number. */
+  drillCount?: number;
   welcome?: string;
   /** One line connecting the rule to the learner's last conversation. */
   bridge?: string;
@@ -477,6 +485,7 @@ export function parseGrammarSource(
   const noticeCue = shortTeachingLine(record.noticeCue);
   const welcome = shortTeachingLine(record.goal);
   const closing = shortTeachingLine(record.closing);
+  const recap = shortTeachingLine(record.recap);
   const usageTip = shortTeachingLine(record.usageTip) ?? (level === "B2" || level === "C1" ? shortTeachingLine(record.exception) : undefined);
   const targetTerms = Array.isArray(record.targetTerms)
     ? record.targetTerms.map(textOf).filter((term) => term.length > 0 && term.length <= 80).slice(0, 80)
@@ -497,6 +506,7 @@ export function parseGrammarSource(
     mnemonic: shortTeachingLine(record.mnemonic) ?? "",
     ...(targetTerms.length > 0 ? { targetTerms } : {}),
     ...(usageTip ? { usageTip } : {}),
+    ...(recap ? { recap } : {}),
     ...(bridge ? { bridge } : {}),
     breakdown,
     drills,
@@ -559,9 +569,10 @@ const SEIN: Paradigm = {
   mnemonic: `${german("bin, bist, ist")}. A different word for each person, not an ending added on.`,
   closing: "That's it for today. The next time you say how you are, or how someone else is, use these out loud.",
   hook: { text: "Ich bin müde.", translation: "I am tired." },
+  // A different situation in each example, so only the form of sein repeats.
   singularExamples: [
-    { text: "Du bist müde.", translation: "You are tired, to a friend." },
-    { text: "Sie ist müde.", translation: "She is tired." },
+    { text: "Du bist hier.", translation: "You are here, to a friend." },
+    { text: "Sie ist Studentin.", translation: "She is a student." },
     { text: "Er ist müde.", translation: "He is tired." },
   ],
   pluralExamples: [
@@ -572,13 +583,14 @@ const SEIN: Paradigm = {
   ],
   practice: [
     gap("singular", "Ich ___ müde", "Ich bin müde.", "I am tired."),
-    transform("singular", "sie", "er", "Sie ist müde.", "Er ist müde.", "He is tired."),
     gap("plural", "Wir ___ müde", "Wir sind müde.", "We are tired."),
     transform("plural", "Sie", "ihr", "Sie sind zu Hause.", "Ihr seid zu Hause.", "You all are at home."),
     gap("singular", "Du ___ hier", "Du bist hier.", "You are here, to a friend."),
-    transform("singular", "ich", "du", "Ich bin müde.", "Du bist müde.", "You are tired, to a friend."),
     gap("singular", "Es ___ bereit", "Es ist bereit.", "It is ready."),
     gap("singular", "Ich ___ zu Hause", "Ich bin zu Hause.", "I am at home."),
+    gap("singular", "Er ___ Student", "Er ist Student.", "He is a student."),
+    transform("singular", "ich", "du", "Ich bin müde.", "Du bist müde.", "You are tired, to a friend."),
+    gap("singular", "Du ___ bereit", "Du bist bereit.", "You are ready, to a friend."),
     gap("plural", "Ihr ___ bereit", "Ihr seid bereit.", "You all are ready."),
     gap("plural", "Wir ___ hier", "Wir sind hier.", "We are here."),
     transform("plural", "wir", "ihr", "Wir sind müde.", "Ihr seid müde.", "You all are tired."),
@@ -602,8 +614,8 @@ const HABEN: Paradigm = {
   closing: "That's it for today. The next time you say what you have, or what someone else has, use these out loud.",
   hook: { text: "Ich habe Zeit.", translation: "I have time." },
   singularExamples: [
-    { text: "Ich habe Zeit.", translation: "I have time." },
-    { text: "Du hast Zeit.", translation: "You have time, to a friend." },
+    { text: "Du hast Hunger.", translation: "You are hungry, to a friend." },
+    { text: "Er hat ein Buch.", translation: "He has a book." },
     { text: "Sie hat Zeit.", translation: "She has time." },
   ],
   pluralExamples: [
@@ -644,8 +656,8 @@ const REGULAR: Paradigm = {
   closing: "That's it for today. The next time you use a regular verb, start with the stem and add the ending out loud.",
   hook: { text: "Ich mache Kaffee.", translation: "I make coffee." },
   singularExamples: [
-    { text: "Ich mache Kaffee.", translation: "I make coffee." },
     { text: "Du machst Sport.", translation: "You do sport, to a friend." },
+    { text: "Er macht das.", translation: "He does that." },
     { text: "Sie macht Kaffee.", translation: "She makes coffee." },
   ],
   pluralExamples: [
@@ -866,7 +878,7 @@ export function arrangeGrammarLesson(input: {
   const transfers = source.recombinations.filter((item) => !taught.has(spokenKey(item.answer))).slice(0, pacing.recombinations);
   const transferKeys = new Set(transfers.map((item) => spokenKey(item.answer)));
   for (const item of source.drills) {
-    if (practice.length >= pacing.drills) break;
+    if (practice.length >= (source.drillCount ?? pacing.drills)) break;
     const key = spokenKey(item.answer);
     if (!taught.has(key) && !transferKeys.has(key)) {
       taught.add(key);
@@ -876,8 +888,9 @@ export function arrangeGrammarLesson(input: {
 
   const slots = scheduleReviewSlots(practice.length, pacing.reviews);
   for (const [index, item] of practice.entries()) {
-    // Each sentence is said first, then the learner says it back.
-    ask("practice", item, index);
+    // Each new sentence is said first, then the learner says it back. The
+    // examples were just taught, so they come back only as spaced recalls.
+    if (index >= models.length) ask("practice", item, index);
     // Recall earlier answers after one, then three, then six other items.
     for (const slot of slots.filter((candidate) => candidate.afterItem === index)) {
       const earlier = practice[slot.item];
@@ -885,14 +898,15 @@ export function arrangeGrammarLesson(input: {
     }
   }
 
+  const recap = source.recap || source.rule;
   const reminder = source.usageTip || source.mnemonic;
-  if (reminder && ![source.notice, source.rule].some((text) => spokenKey(text) === spokenKey(reminder))) explain(reminder, "usage", "explanation", listenMs);
+  if (reminder && ![source.notice, source.rule, recap].some((text) => spokenKey(text) === spokenKey(reminder))) explain(reminder, "usage", "explanation", listenMs);
   for (const check of source.checks.slice(0, pacing.checks)) {
     push({ kind: "drill", phase: "check", language: nativeLanguage, text: check.cue, delivery: "curious" }, pacing.noticeMs);
     explain(check.answer, "check", "explanation", listenMs);
   }
   for (const [index, transfer] of transfers.entries()) ask("recombine", transfer, index);
-  // A last recall of the two answers asked least so far, oldest first, from memory.
+  // A last recall of the answer asked least so far, from memory.
   const asked = new Map<string, number>();
   for (const segment of segments) {
     if (segment.language === targetLanguage && segment.kind === "drill") asked.set(spokenKey(segment.text), (asked.get(spokenKey(segment.text)) ?? 0) + 1);
@@ -901,9 +915,10 @@ export function arrangeGrammarLesson(input: {
     .slice(0, -1)
     .map((item, index) => ({ item, index, count: asked.get(spokenKey(item.answer)) ?? 0 }))
     .sort((left, right) => left.count - right.count || left.index - right.index)
-    .slice(0, 2)
-    .sort((left, right) => left.index - right.index);
+    .slice(0, 1);
   for (const [offset, { item }] of finals.entries()) ask("review", item, practice.length + 2 + offset);
+  // End on the rule itself, so it is the last thing the learner hears before the goodbye.
+  explain(recap, "recap", "recap", listenMs);
   explain(source.closing || line(nativeLanguage, "stick"), "closing", "recap");
   return spokenLesson(segments);
 }
@@ -994,6 +1009,9 @@ function paradigmSource(source: Paradigm, topic: GrammarTopic, nativeLanguage: L
     noticeCue: line(nativeLanguage, "noticeVerb"),
     rule,
     mnemonic: !plural && source === REGULAR ? paradigm.mnemonic : "",
+    recap: plural ? paradigm.pluralRule : paradigm.mnemonic,
+    // Every sentence here is three or four words, so the whole set fits.
+    drillCount: examples.length + drills.length,
     welcome: paradigm.welcome,
     ...(bridge ? { bridge } : {}),
     closing: paradigm.closing,
