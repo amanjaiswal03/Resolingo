@@ -20,6 +20,12 @@ export const GEMINI_TTS_MODEL = defineString("GEMINI_TTS_MODEL", {
   default: DEFAULT_GEMINI_TTS_MODEL,
   description: "Vertex speech model. gemini-3.8-flash-tts is the Gemini 3.8 Flash TTS id.",
 });
+/** Faster, cheaper model for tutor lines in the learner's own language. */
+export const DEFAULT_GEMINI_TTS_LITE_MODEL = "gemini-3.8-flash-lite-tts";
+export const GEMINI_TTS_LITE_MODEL = defineString("GEMINI_TTS_LITE_MODEL", {
+  default: DEFAULT_GEMINI_TTS_LITE_MODEL,
+  description: "Vertex speech model for native-language tutor lines and answer feedback. Set to off to use GEMINI_TTS_MODEL for every line.",
+});
 export const GEMINI_TTS_LOCATION = defineString("GEMINI_TTS_LOCATION", {
   default: DEFAULT_GEMINI_TTS_LOCATION,
   description: "Vertex location for TTS. global serves gemini-3.8-flash-tts.",
