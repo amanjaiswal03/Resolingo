@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { GeneratedLessonSchema } from "./schemas.js";
+import { GeneratedLessonSchema, type LessonSegment } from "./schemas.js";
+import { lessonDisplayText } from "./markup.js";
 import { speakingPauseMs } from "./speaking-timing.js";
 import { firstTriesFollowModels } from "./lesson-order.js";
 import {
@@ -71,9 +72,11 @@ describe("Pimsleur arrangement", () => {
     });
     expect(segments[0]).toMatchObject({ speaker: "teacher", phase: "intro", language: "en-US" });
     const opening = segments.filter((segment) => segment.phase === "dialogue").map((segment) => segment.text);
-    const closing = segments.filter((segment) => segment.phase === "closing" && segment.speaker !== "teacher").map((segment) => segment.text);
+    // The role-play replays the whole conversation, so it is not played again on its own before it.
+    const roleplay = segments.filter((segment) => segment.phase === "roleplay" && segment.speaker !== "teacher").map((segment) => segment.text);
     expect(opening).toEqual(lines.map((line) => line.text));
-    expect(closing).toEqual(opening);
+    expect(roleplay).toEqual(opening);
+    expect(segments.some((segment) => segment.phase === "closing" && segment.speaker !== "teacher")).toBe(false);
     // The first try at each line is a repeat after the speaker. Recalls from the meaning come later.
     expect(firstTriesFollowModels(segments)).toBe(true);
     const prompt = segments.find((segment) => segment.pauseAfterMs && segment.phase === "review");
@@ -271,8 +274,8 @@ describe("model shaping", () => {
       .toEqual(["Guten Morgen.", "Wie geht's?", "Gut, danke."]);
     expect(segments.filter((segment) => segment.kind === "dialogue" && segment.phase === "dialogue").map((segment) => segment.text))
       .toEqual(four.map((line) => line.text));
-    const closing = segments.filter((segment) => segment.phase === "closing" && segment.speaker !== "teacher").map((segment) => segment.text);
-    expect(closing).toEqual(four.map((line) => line.text));
+    const roleplay = segments.filter((segment) => segment.phase === "roleplay" && segment.speaker !== "teacher").map((segment) => segment.text);
+    expect(roleplay).toEqual(four.map((line) => line.text));
     const pauses = segments.filter((segment) => segment.kind === "drill" && segment.pauseAfterMs);
     expect(pauses.every((segment) => segment.speaker === "teacher" && segment.kind === "drill")).toBe(true);
     expect(new Set(pauses.map((segment) => segment.text)).size).toBeGreaterThan(1);
@@ -541,9 +544,9 @@ describe("model shaping", () => {
     expect(mentionsName("Anna-san, ohayou", names, true)).toBe(true);
   });
 
-  it("builds up every new line, has the learner repeat it, and uses that line's own situation cue for its first recall", () => {
+  it("builds up the longest new lines, has the learner repeat each line, and uses that line's own situation cue for its first recall", () => {
     const first = { speaker: "speakerA", text: "Wo ist der Bahnhof?", translation: "Where is the station?" };
-    const second = { speaker: "speakerB", text: "Gehen Sie geradeaus.", translation: "Go straight ahead." };
+    const second = { speaker: "speakerB", text: "Gehen Sie immer geradeaus.", translation: "Go straight ahead." };
     const third = { speaker: "speakerA", text: "Vielen Dank.", translation: "Thank you very much." };
     const recallCue = "They're waiting for directions. Tell them: Go straight ahead.";
     const segments = shapePimsleurLesson({
@@ -553,7 +556,7 @@ describe("model shaping", () => {
         { ...first, chunks: [{ text: "der Bahnhof", translation: "the station" }] },
         { ...second, recallCue, chunks: [{ text: "geradeaus", translation: "straight ahead" }] },
       ],
-    }, { nativeLanguage: "en-US", targetLanguage: "de-DE", level: "A2" })!.segments;
+    }, { nativeLanguage: "en-US", targetLanguage: "de-DE", level: "A1" })!.segments;
     expect(segments.filter((segment) => segment.phase === "buildup" && segment.kind === "example").map((segment) => segment.text))
       .toEqual(["der Bahnhof", "der Bahnhof", first.text, "geradeaus", "geradeaus", second.text]);
     const repeated = segments.findIndex((segment) => segment.phase === "answer" && segment.text === second.text);
@@ -771,5 +774,74 @@ describe("model shaping", () => {
         }));
       }
     }
+  });
+});
+
+describe("conversation lesson length", () => {
+  const L = (speaker: string, text: string, translation: string, chunks?: Array<{ text: string; translation: string }>) => ({ speaker, text, translation, ...(chunks ? { chunks } : {}) });
+  const cafe = {
+    title: "Ordering at a café", topic: "Ordering a coffee", summary: "Order a drink and pay.",
+    speakerNames: { teacher: "Mira", speakerA: "Lukas", speakerB: "Anna" }, conversationSkill: "order-food",
+    lines: [
+      L("speakerB", "Guten Morgen! Was möchten Sie trinken?", "Good morning! What would you like to drink?"),
+      L("speakerA", "Ich hätte gern einen Kaffee mit Milch.", "I'd like a coffee with milk."),
+      L("speakerB", "Gern. Möchten Sie auch etwas essen?", "Sure. Would you like something to eat too?"),
+      L("speakerA", "Ja, ein Croissant, bitte.", "Yes, a croissant, please."),
+      L("speakerB", "Das macht vier Euro fünfzig.", "That's four euros fifty."),
+    ],
+    phrases: [
+      { speaker: "speakerB", text: "Guten Morgen! Was möchten Sie trinken?", translation: "Good morning! What would you like to drink?", note: "Möchten is the polite way to ask what someone wants.", recallCue: "The waiter greets you. How does she ask what you'd like to drink?" },
+      { speaker: "speakerA", text: "Ich hätte gern einen Kaffee mit Milch.", translation: "I'd like a coffee with milk.", note: "Ich hätte gern is a polite way to order.", recallCue: "Order a coffee with milk.", chunks: [{ text: "mit Milch", translation: "with milk" }, { text: "einen Kaffee mit Milch", translation: "a coffee with milk" }] },
+      { speaker: "speakerB", text: "Gern. Möchten Sie auch etwas essen?", translation: "Sure. Would you like something to eat too?", note: "Auch means too.", recallCue: "How does the waiter ask if you want food too?" },
+      { speaker: "speakerA", text: "Ja, ein Croissant, bitte.", translation: "Yes, a croissant, please.", note: "Bitte makes it polite.", recallCue: "Say yes and ask for a croissant." },
+      { speaker: "speakerB", text: "Das macht vier Euro fünfzig.", translation: "That's four euros fifty.", note: "Das macht is how you hear the price.", recallCue: "How does the waiter tell you the price?" },
+    ],
+    recombinations: [{ speaker: "speakerA", text: "Ich hätte gern einen Tee mit Milch.", translation: "I'd like a tea with milk." }],
+    usageTip: "In cafés, ich hätte gern sounds friendly and polite.",
+    cues: { welcome: "Today you'll order breakfast in a café. Just listen first.", afterDialogue: "Now let's go through it line by line.", buildup: "Let's build it up from the end.", again: "Listen to the whole conversation once more.", closing: "Nice work. Next time you're in a café, try it." },
+  };
+
+  /** Rough listening time: slower target speech, a gap after each clip, and the spoken verdict after each learner turn. */
+  const minutes = (segments: LessonSegment[]) => segments.reduce((total, segment) => {
+    const words = lessonDisplayText(segment.text).trim().split(/\s+/u).filter(Boolean).length;
+    const rate = segment.language === "de-DE" ? 1.9 : 2.5;
+    const spoken = (segment.pauseAfterMs ?? 0) >= 3_500 && segment.phase !== "listen-check";
+    return total + Math.max(700, (words / rate) * 1_000) + (segment.pauseAfterMs ?? 0) + 450 + (spoken ? 1_500 : 0);
+  }, 0) / 60_000;
+  const priorReviews = [
+    { speaker: "speakerA" as const, language: "de-DE" as const, text: "Danke schön.", translation: "Thank you." },
+    { speaker: "speakerA" as const, language: "de-DE" as const, text: "Wo ist der Bahnhof?", translation: "Where is the station?" },
+  ];
+  const build = (level: "A1" | "A2" | "B1" | "B2", extra: Record<string, unknown> = {}) =>
+    shapePimsleurLesson({ ...cafe, ...extra }, { nativeLanguage: "en-US", targetLanguage: "de-DE", level, priorReviews })!.segments;
+
+  it("keeps a five-turn conversation at five to seven minutes", () => {
+    for (const level of ["A1", "A2", "B1"] as const) {
+      const segments = build(level);
+      expect(minutes(segments)).toBeGreaterThan(5);
+      expect(minutes(segments)).toBeLessThan(7);
+      expect(firstTriesFollowModels(segments)).toBe(true);
+    }
+  });
+
+  it("breaks only the longest lines into pieces, fewer at higher levels, and none at B2", () => {
+    const built = (segments: LessonSegment[]) => new Set(segments
+      .filter((segment) => segment.phase === "answer" && segments[segments.indexOf(segment) - 1]?.phase === "buildup")
+      .map((segment) => segment.text));
+    expect([...built(build("A1"))]).toHaveLength(2);
+    expect([...built(build("A2"))]).toEqual(["Ich hätte gern einen Kaffee mit Milch."]);
+    expect(build("B2").some((segment) => segment.phase === "buildup")).toBe(false);
+    // Every turn is still practised.
+    expect(build("B2").filter((segment) => segment.phase === "answer")).toHaveLength(5);
+  });
+
+  it("says the meaning before the note, and gives the learner their real-life part in the role-play", () => {
+    const segments = build("A2", { learnerRole: "speakerA" });
+    const explained = segments.find((segment) => segment.phase === "breakdown" && segment.speaker === "teacher" && segment.text.includes("Möchten"))!;
+    expect(lessonDisplayText(explained.text)).toBe('That means "Good morning! What would you like to drink". Möchten is the polite way to ask what someone wants.');
+    expect(segments.find((segment) => segment.phase === "roleplay")?.text).toContain("Lukas");
+    expect(segments.filter((segment) => segment.phase === "roleplay" && segment.kind === "drill" && segment.speaker === "speakerA")).toHaveLength(2);
+    // Without a role from the model, the part with the most new lines is taken.
+    expect(build("A2").find((segment) => segment.phase === "roleplay")?.text).toContain("Anna");
   });
 });

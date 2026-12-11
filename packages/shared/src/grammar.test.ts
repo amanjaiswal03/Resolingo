@@ -62,16 +62,63 @@ function scriptOf(segments: LessonSegment[]): string {
   return segments.map((segment) => lessonDisplayText(segment.text)).join("\n");
 }
 
-function durationMs(segments: LessonSegment[]): number {
+/**
+ * Rough listening time. The target language is spoken more slowly, every clip
+ * has a short gap after it, and each time the learner speaks the app adds a
+ * spoken verdict. Lessons this counted at nine to ten minutes were nine to ten
+ * minutes in the app.
+ */
+function durationMs(segments: LessonSegment[], target = "de-DE"): number {
   return segments.reduce((total, segment) => {
     const words = lessonDisplayText(segment.text).trim().split(/\s+/u).filter(Boolean).length;
-    return total + Math.max(700, Math.round((words / 2.4) * 1_000)) + (segment.pauseAfterMs ?? 0);
+    const rate = segment.language === target ? 1.9 : 2.5;
+    const spoken = (segment.pauseAfterMs ?? 0) >= 3_500 && segment.phase !== "notice" && segment.phase !== "check";
+    return total + Math.max(700, Math.round((words / rate) * 1_000)) + (segment.pauseAfterMs ?? 0) + 450 + (spoken ? 1_500 : 0);
   }, 0);
 }
 
 function cues(segments: LessonSegment[]): string[] {
   return segments.filter((segment) => segment.pauseAfterMs).map((segment) => segment.text);
 }
+
+const T = (text: string) => `[[lang:de-DE]]${text}[[/lang]]`;
+// A full-size lesson, as the model writes it: every field at its usual length.
+const fullLesson = {
+  title: "Modal verbs", summary: "Use können with the verb at the end.", goal: "You will say what you can do.",
+  speakerNames: { teacher: "Mira" },
+  hook: { text: "Ich kann heute nicht kommen.", translation: "I can't come today.", chunks: [{ text: "nicht kommen", translation: "not come" }, { text: "heute nicht kommen", translation: "not come today" }] },
+  examples: [
+    { text: "Du kannst gut schwimmen.", translation: "You can swim well." },
+    { text: "Wir müssen jetzt gehen.", translation: "We must go now." },
+    { text: "Sie will einen Kaffee trinken.", translation: "She wants to drink a coffee." },
+  ],
+  noticeCue: "Where does the second verb go?", notice: `The second verb, like ${T("kommen")}, goes to the very end.`,
+  rule: `With ${T("können")}, ${T("müssen")} and ${T("wollen")}, the modal is second and the main verb goes to the end.`,
+  breakdown: [
+    { explanation: `First the modal, like ${T("kann")}.`, example: { text: "Ich kann das.", translation: "I can do that." } },
+    { explanation: `Then the rest of the sentence.`, example: { text: "Ich kann morgen helfen.", translation: "I can help tomorrow." } },
+    { explanation: `The main verb last.`, example: { text: "Er muss arbeiten.", translation: "He has to work." } },
+  ],
+  drills: [
+    { kind: "sentence", cue: "How would you say I can't come today?", answer: "Ich kann heute nicht kommen.", translation: "I can't come today." },
+    { kind: "sentence", cue: "How would you say you can swim well?", answer: "Du kannst gut schwimmen.", translation: "You can swim well." },
+    { kind: "sentence", cue: "How would you say we must go now?", answer: "Wir müssen jetzt gehen.", translation: "We must go now." },
+    { kind: "sentence", cue: "How would you say she wants to drink a coffee?", answer: "Sie will einen Kaffee trinken.", translation: "She wants to drink a coffee." },
+    { kind: "sentence", cue: "Fill the gap: Ich ___ Deutsch sprechen, I can speak German.", answer: "Ich kann Deutsch sprechen.", translation: "I can speak German." },
+    { kind: "sentence", cue: "How would you say we want to eat pizza?", answer: "Wir wollen Pizza essen.", translation: "We want to eat pizza." },
+    { kind: "sentence", cue: "How would you say he must call his mother?", answer: "Er muss seine Mutter anrufen.", translation: "He must call his mother." },
+    { kind: "sentence", cue: "How would you say can you help me?", answer: "Kannst du mir helfen?", translation: "Can you help me?" },
+    { kind: "sentence", cue: "How would you say I want to sleep?", answer: "Ich will schlafen.", translation: "I want to sleep." },
+    { kind: "sentence", cue: "How would you say they must wait?", answer: "Sie müssen warten.", translation: "They must wait." },
+  ],
+  recombinations: [
+    { cue: "At the train station, how would you say I must buy a ticket?", answer: "Ich muss eine Fahrkarte kaufen.", translation: "I must buy a ticket." },
+    { cue: "To a friend, how would you say can we meet tomorrow?", answer: "Können wir uns morgen treffen?", translation: "Can we meet tomorrow?" },
+  ],
+  checks: [{ cue: "Where does the main verb go?", answer: "At the end." }, { cue: "Which verb comes second?", answer: "The modal." }],
+  closing: "Next time you make a plan, try it.", usageTip: "You hear this all the time in plans.",
+  targetTerms: ["kommen", "können", "müssen", "wollen", "kann"],
+};
 
 describe("grammar lessons", () => {
   it("walks a level's topics and skips ones this learner just studied", () => {
@@ -138,13 +185,16 @@ describe("grammar lessons", () => {
     const notice = parsed.segments.findIndex((item) => item.phase === "notice" && item.kind === "drill");
     const rule = parsed.segments.findIndex((item) => item.phase === "rule");
     const anchor = parsed.segments.findIndex((item) => item.phase === "answer" && item.text === "Ich bin müde.");
-    const later = parsed.segments.findIndex((item) => item.phase === "review" && item.text === "Ich bin müde.");
-    // Each of the four examples is said, explained, then said again for the learner to repeat, all before the rule.
-    expect(parsed.segments.slice(0, notice).filter((item) => item.kind === "example")).toHaveLength(8);
+    const later = parsed.segments.map((item) => item.phase === "review" && item.text === "Ich bin müde.").lastIndexOf(true);
+    // Each of the three examples is said, explained, then said again for the learner to repeat, all before the rule.
+    expect(parsed.segments.slice(0, notice).filter((item) => item.kind === "example")).toHaveLength(6);
+    // Each example is a different situation, so only the form of sein repeats.
+    expect(parsed.segments.slice(0, notice).filter((item) => item.phase === "answer").map((item) => item.text))
+      .toEqual(["Ich bin müde.", "Du bist hier.", "Sie ist Studentin."]);
     expect(anchor).toBeLessThan(notice);
     expect(parsed.segments.filter((item) => item.phase === "breakdown").map((item) => lessonDisplayText(item.text)).join(" ")).toMatch(/word itself changes/);
     expect(rule).toBeGreaterThan(notice);
-    expect(parsed.segments.slice(anchor + 1, later).some((item) => item.phase === "answer" && item.text === "Du bist müde.")).toBe(true);
+    expect(parsed.segments.slice(anchor + 1, later).some((item) => item.phase === "answer" && item.text === "Es ist bereit.")).toBe(true);
     expect(parsed.segments.filter((item) => item.phase === "answer").length).toBeGreaterThanOrEqual(7);
     expect(parsed.segments.filter((item) => item.phase === "answer").map((item) => item.text)).toContain("Es ist bereit.");
     expect(parsed.segments.at(-1)?.phase).toBe("closing");
@@ -152,10 +202,9 @@ describe("grammar lessons", () => {
     expect(grammarPromptsAreClear(parsed.segments)).toBe(true);
     expect(recallAnswersFollowPrompts(parsed.segments)).toBe(true);
     expect(firstTriesFollowModels(parsed.segments)).toBe(true);
-    // This rough count leaves out the slower beginner voice and the gaps between clips,
-    // which add about half a minute to a lesson that is five to eight minutes long.
+    // Three- and four-word sentences, so this lesson sits at the short end.
     expect(durationMs(parsed.segments)).toBeGreaterThan(4.5 * 60_000);
-    expect(durationMs(parsed.segments)).toBeLessThan(8 * 60_000);
+    expect(durationMs(parsed.segments)).toBeLessThan(7 * 60_000);
     expect(phrasesToRemember(parsed.segments, DEFAULT_SPEAKER_NAMES, "de-DE").map((phrase) => phrase.text)).toContain("Ich bin müde.");
   });
 
@@ -197,7 +246,9 @@ describe("grammar lessons", () => {
     expect(spans.filter((span) => span.language === "en-US").map((span) => span.text).join("")).not.toContain("mach-");
     const check = segments.find((segment) => segment.phase === "check" && segment.kind === "explanation")!;
     expect(speechSpans(check.text, check.language)).toEqual([{ language: "de-DE", text: "st. du machst." }]);
-    const ending = segments.find((segment) => segment.phase === "usage")!;
+    // The mnemonic is the recap, so it is said once, at the end, rather than twice.
+    expect(segments.some((segment) => segment.phase === "usage")).toBe(false);
+    const ending = segments.find((segment) => segment.phase === "recap")!;
     expect(speechSpans(ending.text, ending.language)).toContainEqual({ language: "de-DE", text: "-e, -st, -t." });
   });
 
@@ -231,12 +282,31 @@ describe("grammar lessons", () => {
     expect(segments.filter((segment) => segment.kind === "example" && segment.phase === "worked").map((segment) => segment.text))
       .toEqual(["Nous parlons.", "Nous parlons."]);
     expect(firstTriesFollowModels(segments)).toBe(true);
-    // After the rule, the modeled lines come back from their meaning.
+    // The modeled lines are not asked again right after the rule. They come back only as spaced recalls.
     expect(segments.filter((segment) => segment.phase === "answer").map((segment) => segment.text))
-      .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
+      .toEqual(["Je parle.", "Tu parles.", "Il parle.", "Nous parlons."]);
     const rule = segments.find((segment) => lessonDisplayText(segment.text).startsWith("Keep parl- and add"))!;
     expect(speechSpans(rule.text, rule.language).filter((span) => span.language === "fr-FR").map((span) => span.text.trim()))
       .toEqual(["parl-", "-e", "parler"]);
+  });
+
+  it("keeps a full-size lesson at five to seven minutes and ends on the rule", () => {
+    const topic = grammarTopics("de-DE", "A2").find((item) => item.id === "de-modals")!;
+    for (const level of ["A1", "A2", "B1"] as const) {
+      const segments = shapeGrammarLesson(fullLesson, {
+        topic: { ...topic, level }, level, nativeLanguage: "en-US", targetLanguage: "de-DE",
+        priorReviews: [{ text: "Danke.", translation: "Thanks." }, { text: "Guten Morgen.", translation: "Good morning." }],
+      })!.segments;
+      expect(durationMs(segments)).toBeGreaterThan(5 * 60_000);
+      expect(durationMs(segments)).toBeLessThan(7 * 60_000);
+      // The modeled lines are not drilled again straight after the rule.
+      const ruleAt = segments.findIndex((segment) => segment.phase === "rule");
+      const asked = segments.slice(ruleAt).filter((segment) => segment.phase === "answer").map((segment) => segment.text);
+      expect(asked).not.toContain(fullLesson.hook.text);
+      expect(segments.at(-2)).toMatchObject({ phase: "recap", text: fullLesson.rule });
+      expect(firstTriesFollowModels(segments)).toBe(true);
+      expect(grammarPromptsAreClear(segments)).toBe(true);
+    }
   });
 
   it("scales thinking time with the level and uses every drill and application the model gives", () => {
@@ -267,16 +337,19 @@ describe("grammar lessons", () => {
     const a1 = build("A1");
     const c1 = build("C1");
     expect(a1[0]?.text).toBe(source.goal);
-    // Three examples repeated after the teacher, then five drills after the rule.
-    expect(a1.filter((part) => part.phase === "answer")).toHaveLength(8);
-    expect(c1.filter((part) => part.phase === "answer")).toHaveLength(8);
-    expect(a1.find((part) => part.phase === "practice")?.pauseAfterMs).toBeGreaterThan(c1.find((part) => part.phase === "practice")!.pauseAfterMs!);
+    // Three examples repeated after the teacher, then the two new drills after the rule.
+    expect(a1.filter((part) => part.phase === "answer")).toHaveLength(5);
+    expect(c1.filter((part) => part.phase === "answer")).toHaveLength(5);
+    const recall = (parts: typeof a1) => parts.find((part) => part.phase === "review" && part.pauseAfterMs)!.pauseAfterMs!;
+    expect(recall(a1)).toBeGreaterThan(recall(c1));
     expect(a1.find((part) => part.phase === "notice" && part.kind === "drill")?.pauseAfterMs)
       .toBeGreaterThan(c1.find((part) => part.phase === "notice" && part.kind === "drill")!.pauseAfterMs!);
     expect(a1.filter((part) => part.phase === "usage").map((part) => part.text)).toEqual(["With a friend, use the informal form."]);
-    // Each application is new, so the teacher says it, explains it, and says it again for the learner to repeat.
-    expect(c1.filter((part) => part.phase === "recombine" && part.language === "fr-FR" && part.kind === "drill")).toHaveLength(2);
-    expect(c1.filter((part) => part.phase === "recombine" && part.kind === "example")).toHaveLength(4);
+    // The application is new, so the teacher says it, explains it, and says it again for the learner to repeat.
+    expect(c1.filter((part) => part.phase === "recombine" && part.language === "fr-FR" && part.kind === "drill")).toHaveLength(1);
+    expect(c1.filter((part) => part.phase === "recombine" && part.kind === "example")).toHaveLength(2);
+    // The lesson ends on the rule, then the goodbye.
+    expect(a1.at(-2)).toMatchObject({ phase: "recap", text: source.rule });
     expect(firstTriesFollowModels(a1) && firstTriesFollowModels(c1)).toBe(true);
     expect(grammarPromptsAreClear(a1) && grammarPromptsAreClear(c1)).toBe(true);
   });

@@ -16,10 +16,12 @@ describe("lesson prompts", () => {
     expect(prompt).toContain("Ordering at a bakery");
     expect(prompt).toContain("One teacher");
     expect(prompt).toContain("no second speaker");
-    expect(prompt).toContain("Give 8 drills");
+    expect(prompt).toContain("Give 7 drills");
     expect(prompt).toContain("breakdown is 2 or 3 short steps");
-    expect(prompt).toContain("recombinations has 2 items");
-    expect(prompt).toContain("about six minutes");
+    expect(prompt).toContain("recombinations has 1 item with");
+    expect(prompt).toContain("about six minutes (five to seven at most)");
+    expect(prompt).toContain("so the only thing that repeats is the rule");
+    expect(prompt).toContain("recap restates the same rule");
     expect(prompt).not.toContain("last conversation");
     expect(prompt).toContain("you, to a friend");
     expect(prompt).toContain("one specific difference");
@@ -66,7 +68,9 @@ describe("lesson prompts", () => {
     expect(prompt).toContain("complete, realistic conversation of 4 or 5 turns");
     expect(prompt).toContain("never ends on an open question");
     expect(prompt).toContain("at most 13 words per turn");
-    expect(prompt).toContain("Every line of four or more words has chunks");
+    expect(prompt).toContain("Only the longest line of 5 or more words is broken into pieces");
+    expect(prompt).toContain("learnerRole is speakerA or speakerB");
+    expect(prompt).toContain("Never repeat the translation in the note");
     expect(prompt).toContain("Include one recombination");
     expect(prompt).toContain("no earlier phrases yet");
     expect(prompt).not.toContain("grammarLink with line");
