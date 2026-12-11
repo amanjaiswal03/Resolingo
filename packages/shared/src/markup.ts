@@ -2,13 +2,13 @@ import { languageIds, type LanguageId } from "./languages.js";
 import { needsWordSegment, segmentWords } from "./segment.js";
 import { stopwords } from "./teaching.js";
 
-const TAG = /\[\[lang:([A-Za-z0-9-]+)\]\]|\[\[\/lang\]\]/g;
+const TAG = /\[\[\s*lang\s*[:=]\s*([A-Za-z0-9_-]+)\s*\]\]|\[\[\s*\/\s*lang\s*\]\]/g;
 
 /**
  * Well-formed [[lang:xx-XX]] tags plus stray closers the model sometimes emits:
- * [/lang], [[/de]], [[de]], [ / lang ].
+ * [/lang], [[/de]], [[de]], [ / lang ], [[lang: de-DE]], [[lang=de_DE]].
  */
-const LANGUAGE_TAG = /\[{1,2}\s*\/\s*(?:lang\b(?::[A-Za-z0-9-]+)?|[a-z]{2,8}(?:-[A-Za-z0-9]+)?)\s*\]{1,2}|\[{1,2}\s*lang\b(?::[A-Za-z0-9-]+)?\s*\]{1,2}|\[{2}\s*[a-z]{2,3}(?:-[A-Za-z0-9]+)?\s*\]{2}/gi;
+const LANGUAGE_TAG = /\[{1,2}\s*\/\s*(?:lang\b(?:\s*[:=]\s*[A-Za-z0-9_-]+)?|[a-z]{2,8}(?:-[A-Za-z0-9]+)?)\s*\]{1,2}|\[{1,2}\s*lang\b(?:\s*[:=]\s*[A-Za-z0-9_-]+)?\s*\]{1,2}|\[{2}\s*[a-z]{2,3}(?:-[A-Za-z0-9]+)?\s*\]{2}/gi;
 
 export type SpeechSpan = { language: LanguageId; text: string };
 
@@ -22,8 +22,11 @@ function isLanguageId(value: string): value is LanguageId {
  */
 const STRAY_TAG = /\[\[\s*\/?\s*(?!lang\b)[\p{L}_][\p{L}\p{N}_ :-]{0,30}\]\]/giu;
 
+/** A tag cut off at the end of a line, such as "[[lang:de-D" after a length limit. */
+const CUT_TAG = /\[\[\s*\/?\s*(?:l(?:a(?:n(?:g[^\]]*)?)?)?)?\]?$/iu;
+
 export function stripLanguageTags(text: string): string {
-  return text.replace(LANGUAGE_TAG, "").replace(STRAY_TAG, "");
+  return text.replace(LANGUAGE_TAG, "").replace(STRAY_TAG, "").replace(CUT_TAG, "");
 }
 
 /** Transcript text with pronunciation tags removed, including stray closers. */
@@ -63,7 +66,7 @@ export function speechSpans(text: string, base: LanguageId): SpeechSpan[] {
   for (const match of text.matchAll(TAG)) {
     const index = match.index ?? 0;
     pushSpan(spans, language, text.slice(cursor, index));
-    const code = match[1];
+    const code = match[1]?.replace(/_/gu, "-");
     if (code) {
       if (!open && isLanguageId(code)) {
         language = code;
@@ -307,7 +310,7 @@ export function repairMarkup(text: string): string {
   for (const match of text.matchAll(TAG)) {
     const index = match.index ?? 0;
     out += text.slice(cursor, index);
-    const code = match[1];
+    const code = match[1]?.replace(/_/gu, "-");
     if (code) {
       if (open) {
         if (out.slice(openAt) === `[[lang:${open}]]`) out = out.slice(0, openAt);
@@ -343,7 +346,7 @@ export function markupIssues(text: string): string[] {
   let open: string | null = null;
   let innerStart = 0;
   for (const match of text.matchAll(TAG)) {
-    const code = match[1];
+    const code = match[1]?.replace(/_/gu, "-");
     if (code) {
       if (open) issues.push("nested");
       if (!isLanguageId(code)) issues.push(`unknown:${code}`);

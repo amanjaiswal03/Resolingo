@@ -364,7 +364,9 @@ describe("Gemini lesson generation", () => {
     const model = client([{ text: JSON.stringify(broken) }]);
     const result = await generateLessonContent(input, model);
     expect(result.topic).toBe("Broken markup");
-    expect(result.segments.some((segment) => segment.text === "Lukas says [[lang:de-DE]]Guten Tag[[/lang]]")).toBe(true);
+    // The repaired tag wraps the line's own language, so it is dropped rather than left dangling.
+    expect(result.segments.some((segment) => segment.text === "Lukas says Guten Tag")).toBe(true);
+    expect(result.segments.some((segment) => segment.text.includes("[[lang:") && !segment.text.includes("[[/lang]]"))).toBe(false);
     expect(result.segments.some((segment) => (segment.pauseAfterMs ?? 0) > 6_000)).toBe(true);
     expect(result.speakerNames).toEqual({ teacher: "Mira", speakerA: "Lukas", speakerB: "Anna" });
     expect(model.contents).toHaveLength(1);

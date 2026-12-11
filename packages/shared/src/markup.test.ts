@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { applyTargetVoices, displayLessonSegment, lessonDisplayText, markupIssues, repairMarkup, speechSpans, visibleLessonText } from "./markup.js";
 
 describe("pronunciation markup", () => {
+  it("never shows or speaks \"lang\" from a loosely written or cut-off tag", () => {
+    for (const text of ["Say [[lang: de-DE]]Hallo[[/lang]] now", "Say [[lang:de_DE]]Hallo[[/ lang]] now", "Say [[lang=de-DE]]Hallo[[/lang]] now"]) {
+      expect(lessonDisplayText(text)).toBe("Say Hallo now");
+      expect(speechSpans(text, "en-US")).toEqual([{ language: "en-US", text: "Say " }, { language: "de-DE", text: "Hallo" }, { language: "en-US", text: " now" }]);
+    }
+    expect(lessonDisplayText("Say [[lang:de-D")).toBe("Say");
+    expect(speechSpans("Say [[lang:de-D", "en-US").map((span) => span.text).join("")).not.toMatch(/lang/u);
+  });
+
   it("shows the line without tags", () => {
     expect(lessonDisplayText("Say [[lang:de-DE]]Guten Tag[[/lang]] please.")).toBe("Say Guten Tag please.");
     expect(visibleLessonText("[[lang:en-US]]Ordering coffee[[/lang]]")).toBe("Ordering coffee");

@@ -19,6 +19,7 @@ import {
   scheduleReviewSlots,
   speakPromptsMatchAnswers,
   type LessonCues,
+  withoutOwnLanguageTags,
 } from "./pimsleur.js";
 
 const names = { teacher: "Mira", speakerA: "Lukas", speakerB: "Anna" };
@@ -35,6 +36,20 @@ const cues: LessonCues = {
 };
 
 describe("backward buildup", () => {
+  it("never cuts [[lang]] markup into a piece, so the speaker never says \"lang\"", () => {
+    expect(buildupChunks("[[lang:de-DE]]Ich möchte einen Kaffee, bitte.[[/lang]]", "de-DE"))
+      .toEqual(["bitte", "einen Kaffee, bitte", "Ich möchte einen Kaffee, bitte."]);
+    expect(buildupChunks("[[lang:ja-JP]]駅はどこですか。[[/lang]]", "ja-JP").join(" ")).not.toMatch(/lang/u);
+    expect(withoutOwnLanguageTags("[[lang:de-DE]]Guten Tag![[/lang]]", "de-DE")).toBe("Guten Tag!");
+    // A line that really switches language keeps its tags for the speech engine.
+    expect(withoutOwnLanguageTags("Ich trinke [[lang:en-US]]Latte[[/lang]].", "de-DE")).toContain("[[lang:en-US]]");
+  });
+
+  it("grows a long line in even steps instead of jumping from two words to the whole line", () => {
+    const pieces = buildupChunks("Ich möchte heute Abend einen Tisch für zwei Personen reservieren.", "de-DE");
+    expect(pieces).toEqual(["zwei Personen reservieren", "einen Tisch für zwei Personen reservieren", "Ich möchte heute Abend einen Tisch für zwei Personen reservieren."]);
+  });
+
   it("builds a phrase from the last word and a long word from the last syllable", () => {
     expect(backwardChunks("the train station")).toEqual(["station", "train station", "the train station"]);
     const word = backwardChunks("Bahnhof");
@@ -377,7 +392,7 @@ describe("model shaping", () => {
     expect(speakPromptsMatchAnswers(segments)).toBe(true);
   });
 
-  it("builds a long line from the end with the model's first two pieces, then has the learner repeat the whole line", () => {
+  it("builds a long line from the end with the model's most evenly spaced pieces, then has the learner repeat the whole line", () => {
     const shaped = shapePimsleurLesson({
       title: "Asking the way",
       topic: "The station",
@@ -419,12 +434,12 @@ describe("model shaping", () => {
     const segments = shaped?.segments ?? [];
     // The speaker says each piece, the narrator explains it, then the speaker says it again for the learner to repeat.
     expect(segments.filter((segment) => segment.phase === "buildup" && segment.kind === "example").map((segment) => segment.text))
-      .toEqual(["Bahnhof", "Bahnhof", "der Bahnhof", "der Bahnhof", "Entschuldigung, wo ist der Bahnhof?"]);
+      .toEqual(["der Bahnhof", "der Bahnhof", "ist der Bahnhof", "Entschuldigung, wo ist der Bahnhof?"]);
     // The pause follows the speaker's model, right after the invitation to repeat.
     const invitations = segments.filter((segment) => segment.phase === "buildup" && segment.kind === "narration");
     expect(invitations.map((segment) => segment.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^(Repeat after|Listen to) /)]));
     const echoes = segments.filter((segment) => segment.phase === "buildup" && segment.kind === "example" && segment.pauseAfterMs);
-    expect(echoes.map((segment) => segment.text)).toEqual(["Bahnhof", "der Bahnhof", "Entschuldigung, wo ist der Bahnhof?"]);
+    expect(echoes.map((segment) => segment.text)).toEqual(["der Bahnhof", "ist der Bahnhof", "Entschuldigung, wo ist der Bahnhof?"]);
     for (const echo of echoes) {
       const at = segments.indexOf(echo);
       expect(segments[at - 1]).toMatchObject({ speaker: "teacher", kind: "narration" });
@@ -439,7 +454,7 @@ describe("model shaping", () => {
     // After the pieces, the speaker says the whole line and the learner repeats it.
     const whole = segments.findIndex((segment) => segment.kind === "example" && segment.pauseAfterMs
       && segment.text === "Entschuldigung, wo ist der Bahnhof?");
-    expect(segments[whole - 2]).toMatchObject({ kind: "drill", text: "der Bahnhof" });
+    expect(segments[whole - 2]).toMatchObject({ kind: "drill", text: "ist der Bahnhof" });
     expect(segments[whole - 1]).toMatchObject({ kind: "narration", speaker: "teacher" });
     expect(segments[whole + 1]).toMatchObject({ kind: "drill", phase: "answer", text: "Entschuldigung, wo ist der Bahnhof?" });
     // Asking for it from its meaning waits for a later recall.
