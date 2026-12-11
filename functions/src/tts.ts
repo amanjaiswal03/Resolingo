@@ -33,6 +33,7 @@ import {
   type SceneChunk,
   type TtsTier,
 } from "./speech.js";
+import { sharedInFlight } from "./concurrency.js";
 import { assignRoleVoices, voiceTierFromEnv, voiceTierOf, type ListedVoice, type RoleVoiceAssignment } from "./voices.js";
 
 const cloudClient = new textToSpeech.TextToSpeechClient();
@@ -87,16 +88,30 @@ async function voicesFor(language: LanguageId): Promise<RoleVoiceAssignment> {
 
 type CachedAudio = { durationMs: number };
 
-const GEMINI_ATTEMPTS = 2;
+// More concurrent renders meet more 429s. A short backoff keeps the line on Gemini
+// instead of handing it to the next model or the old Cloud TTS voice.
+const GEMINI_ATTEMPTS = 3;
+const GEMINI_RETRY_MS = [600, 1_500];
 
-async function findCached(path: string): Promise<CachedAudio | null> {
-  const file = bucket.file(path);
-  const [exists] = await file.exists();
-  if (!exists) return null;
-  const [metadata] = await file.getMetadata();
-  const durationMs = Number(metadata.metadata?.durationMs);
-  return { durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1_000 };
+function isNotFound(error: unknown): boolean {
+  return !!error && typeof error === "object" && (error as { code?: unknown }).code === 404;
 }
+
+/** One Storage call per lookup: a missing file answers 404, so there is no separate exists() round trip. */
+async function findCached(path: string): Promise<CachedAudio | null> {
+  try {
+    const [metadata] = await bucket.file(path).getMetadata();
+    const durationMs = Number(metadata.metadata?.durationMs);
+    return { durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1_000 };
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+// Lines spoken more than once in a lesson render at the same moment. They share one call.
+const sharedRender = sharedInFlight<{ cachePath: string; durationMs: number; extension: "wav" | "mp3"; bytes?: Buffer }>();
+const sharedPcm = sharedInFlight<Buffer>();
 
 async function saveCached(path: string, bytes: Buffer, contentType: string, durationMs: number): Promise<void> {
   await bucket.file(path).save(bytes, {
@@ -160,7 +175,9 @@ async function geminiInline(request: { model: string; contents: ReturnType<typeo
     } catch (error) {
       last = error;
       const status = httpStatusOf(error);
-      if (attempt + 1 < GEMINI_ATTEMPTS && (status === 429 || status === 503)) await delay(700);
+      if (attempt + 1 < GEMINI_ATTEMPTS && (status === 429 || status === 503)) {
+        await delay(GEMINI_RETRY_MS[attempt]! + Math.floor(Math.random() * 400));
+      }
     }
   }
   if (last instanceof Error) throw last;
@@ -179,9 +196,9 @@ async function synthesizeWithGemini(input: {
   targetLanguage: LanguageId;
   tier: TtsTier;
   cloud: () => Promise<{ cachePath: string; durationMs: number }>;
-}): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> {
+}): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3"; bytes?: Buffer }> {
   const models = modelsFor(input.tier);
-  const attempt = async (index: number): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> => {
+  const attempt = async (index: number): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3"; bytes?: Buffer }> => {
     const model = models[index]!;
     const request = geminiSpeechRequest({
       model,
@@ -193,16 +210,23 @@ async function synthesizeWithGemini(input: {
       targetLanguage: input.targetLanguage,
     });
     const next = index + 1 < models.length ? () => attempt(index + 1) : input.cloud;
-    const rendered = await renderLessonAudio({
-      request,
-      maxDurationMs: maxSpokenMs(input.text, input.language),
-      load: findCached,
-      store: saveCached,
-      cloud: next,
-      onGeminiError: (error) => fallbackLog({ segment: input.segment, language: input.language, model, error }),
-      synthesizeGemini: () => geminiInline(request),
+    return sharedRender(request.cachePath, async () => {
+      const rendered = await renderLessonAudio({
+        request,
+        maxDurationMs: maxSpokenMs(input.text, input.language),
+        load: findCached,
+        store: saveCached,
+        cloud: next,
+        onGeminiError: (error) => fallbackLog({ segment: input.segment, language: input.language, model, error }),
+        synthesizeGemini: () => geminiInline(request),
+      });
+      return {
+        cachePath: rendered.cachePath,
+        durationMs: rendered.durationMs,
+        extension: rendered.extension,
+        ...(rendered.bytes ? { bytes: rendered.bytes } : {}),
+      };
     });
-    return { cachePath: rendered.cachePath, durationMs: rendered.durationMs, extension: rendered.extension };
   };
   return attempt(0);
 }
@@ -263,11 +287,13 @@ async function synthesizeWithCloudTts(input: {
 }
 
 async function loadPcm(path: string): Promise<Buffer | null> {
-  const file = bucket.file(path);
-  const [exists] = await file.exists();
-  if (!exists) return null;
-  const [bytes] = await file.download();
-  return pcmPayload(Buffer.from(bytes));
+  try {
+    const [bytes] = await bucket.file(path).download();
+    return pcmPayload(Buffer.from(bytes));
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
 }
 
 async function geminiPcm(input: {
@@ -289,15 +315,17 @@ async function geminiPcm(input: {
     level: input.level,
     targetLanguage: input.targetLanguage,
   });
-  const cached = await loadPcm(request.cachePath);
-  if (cached && cached.length > 0) return cached;
-  const inline = await geminiInline(request);
-  const raw = Buffer.from(inline.data, "base64");
-  if (raw.length === 0) throw new Error("TTS_EMPTY_AUDIO");
-  const pcm = pcmPayload(raw);
-  const wav = wrapPcm16AsWav(pcm);
-  await saveCached(request.cachePath, wav, "audio/wav", pcmDurationMs(pcm.length));
-  return pcm;
+  return sharedPcm(request.cachePath, async () => {
+    const cached = await loadPcm(request.cachePath);
+    if (cached && cached.length > 0) return cached;
+    const inline = await geminiInline(request);
+    const raw = Buffer.from(inline.data, "base64");
+    if (raw.length === 0) throw new Error("TTS_EMPTY_AUDIO");
+    const pcm = pcmPayload(raw);
+    const wav = wrapPcm16AsWav(pcm);
+    await saveCached(request.cachePath, wav, "audio/wav", pcmDurationMs(pcm.length));
+    return pcm;
+  });
 }
 
 async function cloudPcm(input: {
@@ -316,21 +344,23 @@ async function cloudPcm(input: {
     text: input.text,
     encoding: "LINEAR16",
   });
-  const cached = await loadPcm(cachePath);
-  if (cached && cached.length > 0) return cached;
-  const [response] = await cloudClient.synthesizeSpeech({
-    input: { text: input.text },
-    voice: { languageCode: cloud.languageCode, name: voiceName },
-    audioConfig: {
-      audioEncoding: protos.google.cloud.texttospeech.v1.AudioEncoding.LINEAR16,
-      sampleRateHertz: cloud.sampleRateHertz ?? 24_000,
-      speakingRate: cloud.speakingRate,
-    },
+  return sharedPcm(cachePath, async () => {
+    const cached = await loadPcm(cachePath);
+    if (cached && cached.length > 0) return cached;
+    const [response] = await cloudClient.synthesizeSpeech({
+      input: { text: input.text },
+      voice: { languageCode: cloud.languageCode, name: voiceName },
+      audioConfig: {
+        audioEncoding: protos.google.cloud.texttospeech.v1.AudioEncoding.LINEAR16,
+        sampleRateHertz: cloud.sampleRateHertz ?? 24_000,
+        speakingRate: cloud.speakingRate,
+      },
+    });
+    if (!response.audioContent) throw new Error("TTS_EMPTY_AUDIO");
+    const pcm = pcmPayload(Buffer.from(response.audioContent as Uint8Array));
+    await saveCached(cachePath, wrapPcm16AsWav(pcm), "audio/wav", pcmDurationMs(pcm.length));
+    return pcm;
   });
-  if (!response.audioContent) throw new Error("TTS_EMPTY_AUDIO");
-  const pcm = pcmPayload(Buffer.from(response.audioContent as Uint8Array));
-  await saveCached(cachePath, wrapPcm16AsWav(pcm), "audio/wav", pcmDurationMs(pcm.length));
-  return pcm;
 }
 
 async function spanPcm(input: {
@@ -434,7 +464,9 @@ export async function synthesizeSegment(input: {
       await copyCached(rendered.cachePath, audioPath);
       return { ...input.segment, delivery, audioPath, durationMs: rendered.durationMs };
     }
-    const cachedPcm = rendered.extension === "wav" ? await loadPcm(rendered.cachePath) : null;
+    // A clip rendered just now comes back with its bytes; only a cache hit is downloaded.
+    const cachedPcm = rendered.extension !== "wav" ? null
+      : rendered.bytes ? pcmPayload(rendered.bytes) : await loadPcm(rendered.cachePath);
     const voiced = cachedPcm && cachedPcm.length > 0
       ? cachedPcm
       : await cloudPcm({ speaker, language: piece.language, text: piece.text, level: input.level, targetLanguage: input.targetLanguage });
@@ -470,10 +502,8 @@ async function cloudScene(input: {
   const language = input.turns[0]!.language;
   const voices = await voicesFor(language);
   const gapMs = input.level === "A1" ? 400 : input.level === "A2" ? 300 : SCENE_GAP_MS;
-  const pieces: Buffer[] = [];
-  for (const turn of input.turns) {
-    pieces.push(await cloudPcm({ speaker: turn.speaker, language: turn.language, text: turn.text, level: input.level, targetLanguage: input.targetLanguage }));
-  }
+  const pieces = await Promise.all(input.turns.map((turn) =>
+    cloudPcm({ speaker: turn.speaker, language: turn.language, text: turn.text, level: input.level, targetLanguage: input.targetLanguage })));
   const pcm = concatPcm16(pieces, gapMs);
   const cloud = cloudSynthesis({ language, level: input.level, pcm: true });
   const cachePath = cloudCachePath({
@@ -494,7 +524,7 @@ async function renderChunk(input: {
   names: SpeakerNames;
   level: string;
   targetLanguage: LanguageId;
-}): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> {
+}): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3"; bytes?: Buffer }> {
   // Dialogues are what the learner imitates, and Flash is Google's pick for multi-speaker scenes.
   const model = flashModel();
   const request = sceneSpeechRequest({
@@ -505,7 +535,7 @@ async function renderChunk(input: {
     language: input.turns[0]!.language,
     targetLanguage: input.targetLanguage,
   });
-  return renderLessonAudio({
+  return sharedRender(request.cachePath, () => renderLessonAudio({
     request,
     // Each turn gets its own allowance, plus a second for the change of speaker.
     maxDurationMs: input.turns.reduce((total, turn) => total + maxSpokenMs(turn.text, turn.language) + 1_000, 0),
@@ -514,7 +544,7 @@ async function renderChunk(input: {
     onGeminiError: (error) => fallbackLog({ segment: input.segment, language: input.turns[0]!.language, model, error }),
     synthesizeGemini: () => geminiInline(request),
     cloud: () => cloudScene({ turns: input.turns, level: input.level, targetLanguage: input.targetLanguage }),
-  });
+  }));
 }
 
 export async function synthesizeScene(input: {
@@ -535,13 +565,13 @@ export async function synthesizeScene(input: {
     durationMs = rendered.durationMs;
     await copyCached(rendered.cachePath, audioPath);
   } else {
-    const pieces: Buffer[] = [];
-    for (const chunk of chunks) {
+    // Each language chunk is its own call, so they render side by side.
+    const pieces = await Promise.all(chunks.map(async (chunk) => {
       const rendered = await renderChunk({ segment: first, turns: chunk, names: input.names, level: input.level, targetLanguage: input.targetLanguage });
-      const pcm = await loadPcm(rendered.cachePath);
+      const pcm = rendered.bytes && rendered.extension === "wav" ? pcmPayload(rendered.bytes) : await loadPcm(rendered.cachePath);
       if (!pcm || pcm.length === 0) throw new Error("TTS_EMPTY_AUDIO");
-      pieces.push(pcm);
-    }
+      return pcm;
+    }));
     const pcm = concatPcm16(pieces, SCENE_GAP_MS);
     audioPath = `users/${input.uid}/lessons/${input.lessonId}/segments/${first.id}.wav`;
     durationMs = pcmDurationMs(pcm.length);
