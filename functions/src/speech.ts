@@ -14,7 +14,7 @@ import { DEFAULT_GEMINI_TTS_MODEL } from "./config.js";
 export const GEMINI_TTS_SAMPLE_RATE = 24_000;
 
 /**
- * Fixed Gemini 3.1 Flash TTS voices. The role id picks the voice; the character
+ * Fixed Gemini Flash TTS prebuilt voices. The role id picks the voice; the character
  * name is only the label Gemini matches in the transcript.
  * Achernar is the soft female narrator. Kore is firm, which is the voice that
  * sounded robotic on the teacher lines. Puck is the male dialogue voice.
@@ -36,15 +36,6 @@ const deliveryStyle: Record<Delivery, string> = {
   curious: "soft, calm, and curious",
   clear: "soft and clear",
   playful: "soft, warm, and lightly playful",
-};
-
-const performanceTag: Record<Delivery, string> = {
-  warm: "",
-  praise: "",
-  gentle: "[gently] ",
-  curious: "[curious] ",
-  clear: "",
-  playful: "[amused] ",
 };
 
 export function paceForLevel(level: string): "slow" | "moderate" | "natural" {
@@ -84,21 +75,34 @@ function spokenLine(text: string, name: string): string {
 }
 
 /**
- * Vertex single-speaker TTS speaks the text after one colon. A long roleplay
- * paragraph before that colon comes back with no audio part, which is what
- * sent the teacher welcome, explanation, and recap to Cloud TTS.
+ * Gemini 3.8 Flash TTS reads every word of the text part aloud, so the text is
+ * only the line itself. How it should sound goes in speechMetadata.style, and
+ * who says it goes in speechMetadata.speaker for a dialogue scene.
  */
-export function teacherSpeechContents(input: {
-  text: string;
+export type SpeechContents = Array<{
+  role: "user";
+  parts: Array<{ text: string; speechMetadata: { speaker?: string; style: string } }>;
+}>;
+
+export function teacherSpeechStyle(input: {
   delivery: Delivery;
   level: string;
   language: LanguageId;
   targetLanguage?: LanguageId;
 }): string {
   const languageName = languageById[input.language].label;
-  const spoken = `${performanceTag[input.delivery]}${input.text.trim()}`;
   const pace = pacePhrase[paceForSpeech(input.level, input.language, input.targetLanguage)];
-  return `Say only the following words, exactly as written and adding nothing, in a ${deliveryStyle[input.delivery]} voice, ${pace}, at a moderate, steady speaking volume, as a native speaker of ${languageName}: ${spoken}`;
+  return `${deliveryStyle[input.delivery]}, ${pace}, at a moderate, steady speaking volume, as a native speaker of ${languageName}`;
+}
+
+export function teacherSpeechContents(input: {
+  text: string;
+  delivery: Delivery;
+  level: string;
+  language: LanguageId;
+  targetLanguage?: LanguageId;
+}): SpeechContents {
+  return [{ role: "user", parts: [{ text: input.text.trim(), speechMetadata: { style: teacherSpeechStyle(input) } }] }];
 }
 
 export type SceneTurn = {
@@ -113,17 +117,22 @@ export function sceneSpeechContents(input: {
   level: string;
   language: LanguageId;
   targetLanguage?: LanguageId;
-}): string {
+}): SpeechContents {
   const languageName = languageById[input.language].label;
-  const only = new Set(input.turns.map((turn) => turn.speaker));
-  const who = only.size === 1 ? `, where only ${input.names[input.turns[0]!.speaker]} speaks` : "";
-  const lines = input.turns.map((turn) => {
-    const name = input.names[turn.speaker];
-    return `${name}: ${performanceTag[turn.delivery]}${spokenLine(turn.text, name)}`;
-  }).join("\n");
   const pacing = paceForSpeech(input.level, input.language, input.targetLanguage);
-  const beat = only.size > 1 && pacing === "slow" ? " Leave a short, natural beat between speakers so a beginner can follow." : "";
-  return `TTS the following conversation between ${input.names.speakerA} and ${input.names.speakerB}${who} in a natural voice, ${pacePhrase[pacing]}, at a moderate, steady speaking volume, as native speakers of ${languageName}.${beat} Speak only these lines, word for word, and add nothing.\n${lines}`;
+  const parts = input.turns.map((turn, index) => {
+    const name = input.names[turn.speaker];
+    const switched = index > 0 && input.turns[index - 1]!.speaker !== turn.speaker;
+    const beat = switched && pacing === "slow" ? ", after a short, natural beat so a beginner can follow" : "";
+    return {
+      text: spokenLine(turn.text, name),
+      speechMetadata: {
+        speaker: name,
+        style: `${deliveryStyle[turn.delivery]}, ${pacePhrase[pacing]}, at a moderate, steady speaking volume, as a native speaker of ${languageName}${beat}`,
+      },
+    };
+  });
+  return [{ role: "user", parts }];
 }
 
 export function teacherSpeechConfig(language: LanguageId): GenerateContentConfig {
@@ -167,7 +176,7 @@ export function cacheObjectPath(material: string, extension: "wav" | "mp3"): str
 
 export function geminiCachePath(input: {
   model: string;
-  contents: string;
+  contents: SpeechContents;
   speaker: LessonSpeaker;
   language: LanguageId;
 }): string {
@@ -175,20 +184,20 @@ export function geminiCachePath(input: {
     ? roleVoices.teacher
     : `${roleVoices.speakerA}+${roleVoices.speakerB}`;
   return cacheObjectPath(
-    ["gemini", input.model, voice, geminiLanguageCode(input.language), input.contents].join("\n"),
+    ["gemini", input.model, voice, geminiLanguageCode(input.language), JSON.stringify(input.contents)].join("\n"),
     "wav",
   );
 }
 
 export function sceneCachePath(input: {
   model: string;
-  contents: string;
+  contents: SpeechContents;
   names: SpeakerNames;
   language: LanguageId;
 }): string {
   const voice = `${input.names.speakerA}=${roleVoices.speakerA}+${input.names.speakerB}=${roleVoices.speakerB}`;
   return cacheObjectPath(
-    ["gemini-scene", input.model, voice, geminiLanguageCode(input.language), input.contents].join("\n"),
+    ["gemini-scene", input.model, voice, geminiLanguageCode(input.language), JSON.stringify(input.contents)].join("\n"),
     "wav",
   );
 }
@@ -238,9 +247,20 @@ export function concatPcm16(chunks: Buffer[], gapMs = 80, sampleRate = GEMINI_TT
   return Buffer.concat(parts);
 }
 
+/**
+ * Gemini 3.8 Flash TTS returns WAV, not headerless PCM. Its header can carry
+ * extra chunks, so the samples start at the "data" chunk, not always at byte 44.
+ */
 export function pcmPayload(bytes: Buffer): Buffer {
-  if (bytes.length >= 44 && bytes.subarray(0, 4).toString("ascii") === "RIFF") return bytes.subarray(44);
-  return bytes;
+  if (bytes.length < 12 || bytes.subarray(0, 4).toString("ascii") !== "RIFF") return bytes;
+  let offset = 12;
+  while (offset + 8 <= bytes.length) {
+    const id = bytes.subarray(offset, offset + 4).toString("ascii");
+    const size = bytes.readUInt32LE(offset + 4);
+    if (id === "data") return bytes.subarray(offset + 8, Math.min(bytes.length, offset + 8 + size));
+    offset += 8 + size + (size % 2);
+  }
+  return bytes.length >= 44 ? bytes.subarray(44) : Buffer.alloc(0);
 }
 
 /** Structured fallback record. The spoken line itself is not included. */
@@ -327,7 +347,7 @@ export function toPlayableAudio(inline: { data: string; mimeType?: string }): {
     return { bytes: raw, contentType: "audio/mpeg", extension: "mp3", durationMs: 1_000 };
   }
   if (raw.subarray(0, 4).toString("ascii") === "RIFF") {
-    return { bytes: raw, contentType: "audio/wav", extension: "wav", durationMs: pcmDurationMs(Math.max(0, raw.length - 44)) };
+    return { bytes: raw, contentType: "audio/wav", extension: "wav", durationMs: pcmDurationMs(pcmPayload(raw).length) };
   }
   return {
     bytes: wrapPcm16AsWav(raw),
@@ -391,7 +411,7 @@ export function geminiSpeechRequest(input: {
   level: string;
   names?: SpeakerNames;
   targetLanguage?: LanguageId;
-}): { model: string; contents: string; config: GenerateContentConfig; cachePath: string } {
+}): { model: string; contents: SpeechContents; config: GenerateContentConfig; cachePath: string } {
   const model = input.model?.trim() || DEFAULT_GEMINI_TTS_MODEL;
   if (input.speaker === "teacher") {
     const contents = teacherSpeechContents(input);
@@ -419,7 +439,7 @@ export function sceneSpeechRequest(input: {
   level: string;
   language: LanguageId;
   targetLanguage?: LanguageId;
-}): { model: string; contents: string; config: GenerateContentConfig; cachePath: string } {
+}): { model: string; contents: SpeechContents; config: GenerateContentConfig; cachePath: string } {
   const model = input.model?.trim() || DEFAULT_GEMINI_TTS_MODEL;
   const contents = sceneSpeechContents(input);
   return {

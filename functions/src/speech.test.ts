@@ -20,6 +20,15 @@ import {
   wrapPcm16AsWav,
 } from "./speech.js";
 
+function onlyPart(request: { contents: ReturnType<typeof geminiSpeechRequest>["contents"] }) {
+  expect(request.contents).toHaveLength(1);
+  return request.contents[0]!.parts;
+}
+
+function style(request: { contents: ReturnType<typeof geminiSpeechRequest>["contents"] }, index = 0): string {
+  return onlyPart(request)[index]!.speechMetadata.style;
+}
+
 function speechConfig(request: ReturnType<typeof geminiSpeechRequest>) {
   const config = request.config.speechConfig;
   if (!config || typeof config === "string") throw new Error("expected a speech config object");
@@ -27,7 +36,7 @@ function speechConfig(request: ReturnType<typeof geminiSpeechRequest>) {
 }
 
 describe("Gemini speech requests", () => {
-  it("uses the 3.1 Flash TTS model, a tutor voice, and a style direction", () => {
+  it("uses the 3.8 Flash TTS model, a tutor voice, and a style direction", () => {
     const request = geminiSpeechRequest({
       speaker: "teacher",
       language: "de-DE",
@@ -36,12 +45,13 @@ describe("Gemini speech requests", () => {
       level: "A1",
     });
     const speech = speechConfig(request);
-    expect(request.model).toBe("gemini-3.1-flash-tts-preview");
-    expect(request.contents).toContain("soft, calm, and warm");
-    expect(request.contents).toContain("Sehr gut.");
-    expect(request.contents).not.toContain("[excited]");
-    expect(request.contents).toContain("native speaker of German");
-    expect(request.contents).toContain("more slowly");
+    expect(request.model).toBe("gemini-3.8-flash-tts");
+    expect(onlyPart(request)).toHaveLength(1);
+    expect(onlyPart(request)[0]!.text).toBe("Sehr gut.");
+    expect(onlyPart(request)[0]!.speechMetadata.speaker).toBeUndefined();
+    expect(style(request)).toContain("soft, calm, and warm");
+    expect(style(request)).toContain("native speaker of German");
+    expect(style(request)).toContain("more slowly");
     const teaching = geminiSpeechRequest({
       speaker: "teacher",
       language: "en-US",
@@ -50,8 +60,8 @@ describe("Gemini speech requests", () => {
       level: "A1",
       targetLanguage: "de-DE",
     });
-    expect(teaching.contents).toContain("natural conversational pace");
-    expect(teaching.contents).not.toContain("more slowly");
+    expect(style(teaching)).toContain("natural conversational pace");
+    expect(style(teaching)).not.toContain("more slowly");
     const target = geminiSpeechRequest({
       speaker: "teacher",
       language: "de-DE",
@@ -60,10 +70,9 @@ describe("Gemini speech requests", () => {
       level: "A1",
       targetLanguage: "de-DE",
     });
-    expect(target.contents).toContain("more slowly");
+    expect(style(target)).toContain("more slowly");
     expect(cloudSynthesis({ language: "en-US", level: "A1", pcm: false, targetLanguage: "de-DE" }).speakingRate).toBe(1);
     expect(cloudSynthesis({ language: "de-DE", level: "A1", pcm: false, targetLanguage: "de-DE" }).speakingRate).toBe(0.78);
-    expect(request.contents.startsWith("Say only the following words, exactly as written and adding nothing")).toBe(true);
     expect(request.config.responseModalities).toEqual([Modality.AUDIO]);
     expect(speech.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe(roleVoices.teacher);
     expect(speech.multiSpeakerVoiceConfig).toBeUndefined();
@@ -80,9 +89,10 @@ describe("Gemini speech requests", () => {
       level: "B2",
     });
     const speech = speechConfig(request);
-    expect(request.contents).toContain("only Anna speaks");
-    expect(request.contents).toContain("Anna: [curious] Could we try that again?");
-    expect(request.contents).toContain("natural conversational pace");
+    expect(onlyPart(request)).toEqual([
+      { text: "Could we try that again?", speechMetadata: { speaker: "Anna", style: expect.stringContaining("curious") } },
+    ]);
+    expect(style(request)).toContain("natural conversational pace");
     const speakers = speech.multiSpeakerVoiceConfig?.speakerVoiceConfigs ?? [];
     expect(speakers.map((speaker) => speaker.speaker)).toEqual(["Lukas", "Anna"]);
     expect(speakers.map((speaker) => speaker.voiceConfig?.prebuiltVoiceConfig?.voiceName)).toEqual([
@@ -103,8 +113,10 @@ describe("Gemini speech requests", () => {
       language: "de-DE" as const,
       targetLanguage: "de-DE" as const,
     };
-    expect(sceneSpeechRequest({ ...scene, turns: [...scene.turns], level: "A1" }).contents).toContain("beat between speakers");
-    expect(sceneSpeechRequest({ ...scene, turns: [...scene.turns], level: "C1" }).contents).not.toContain("beat between speakers");
+    const beginner = sceneSpeechRequest({ ...scene, turns: [...scene.turns], level: "A1" });
+    expect(style(beginner, 0)).not.toContain("natural beat");
+    expect(style(beginner, 1)).toContain("natural beat");
+    expect(style(sceneSpeechRequest({ ...scene, turns: [...scene.turns], level: "C1" }), 1)).not.toContain("natural beat");
   });
 
   it("keeps Arabic on ar-XA for both Cloud TTS and Gemini", () => {
@@ -117,9 +129,8 @@ describe("Gemini speech requests", () => {
       level: "A1",
     });
     expect(speechConfig(request).languageCode).toBe("ar-xa");
-    expect(request.contents).toContain("soft and clear");
-    expect(request.contents).not.toContain("short natural pause");
-    expect(request.contents).not.toContain("[slowly]");
+    expect(style(request)).toContain("soft and clear");
+    expect(onlyPart(request)[0]!.text).toBe("مرحبا");
     expect(cloudSynthesis({ language: "ar-EG", level: "A1", pcm: true })).toMatchObject({
       languageCode: "ar-XA",
       audioEncoding: "LINEAR16",
@@ -152,9 +163,8 @@ describe("Gemini speech requests", () => {
     });
     expect(native).toEqual({ language: "en-US", text: "please." });
     expect(speechConfig(dialogue).languageCode).toBe("en-us");
-    expect(dialogue.contents).toContain("native speakers of English (US)");
-    expect(dialogue.contents).toContain("only Lukas speaks");
-    expect(dialogue.contents).toContain("Lukas: please.");
+    expect(style(dialogue)).toContain("native speaker of English (US)");
+    expect(onlyPart(dialogue)).toMatchObject([{ text: "please.", speechMetadata: { speaker: "Lukas" } }]);
     const speakers = speechConfig(dialogue).multiSpeakerVoiceConfig?.speakerVoiceConfigs ?? [];
     expect(speakers.map((speaker) => speaker.voiceConfig?.prebuiltVoiceConfig?.voiceName)).toEqual([
       roleVoices.speakerA,
@@ -183,8 +193,9 @@ describe("Gemini speech requests", () => {
       delivery: "warm",
       level: "A1",
     });
-    expect(welcome.contents.startsWith("Say only the following words, exactly as written and adding nothing, in a soft, calm, and soothing voice")).toBe(true);
-    expect(welcome.contents).toContain("Welcome. Today we will practice ordering coffee.");
+    expect(onlyPart(welcome)).toEqual([
+      { text: "Welcome. Today we will practice ordering coffee.", speechMetadata: { style: expect.stringMatching(/^soft, calm, and soothing, /) } },
+    ]);
     expect(speechConfig(welcome).voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe(roleVoices.teacher);
     expect(speechConfig(welcome).multiSpeakerVoiceConfig).toBeUndefined();
     const names = { teacher: "Mira", speakerA: "Lukas", speakerB: "Anna" };
@@ -199,8 +210,11 @@ describe("Gemini speech requests", () => {
     });
     const speakers = speechConfig(scene).multiSpeakerVoiceConfig?.speakerVoiceConfigs ?? [];
     expect(speakers.map((speaker) => speaker.speaker)).toEqual(["Lukas", "Anna"]);
-    expect(scene.contents).toContain("Lukas: Einen Kaffee, bitte.");
-    expect(scene.contents).toContain("Anna: [amused] Gerne.");
+    expect(onlyPart(scene).map((part) => [part.speechMetadata.speaker, part.text])).toEqual([
+      ["Lukas", "Einen Kaffee, bitte."],
+      ["Anna", "Gerne."],
+    ]);
+    expect(style(scene, 1)).toContain("lightly playful");
     expect(speakers.map((speaker) => speaker.voiceConfig?.prebuiltVoiceConfig?.voiceName)).toEqual(["Puck", "Sulafat"]);
     expect(speakers.map((speaker) => speaker.voiceConfig?.prebuiltVoiceConfig?.voiceName)).not.toContain("Achernar");
   });
@@ -344,6 +358,12 @@ describe("PCM wrapping", () => {
     expect(wav.readUInt16LE(34)).toBe(16);
     expect(wav.length).toBe(pcm.length + 44);
     expect(pcmPayload(wav).equals(pcm)).toBe(true);
+    const list = Buffer.alloc(8 + 26);
+    list.write("LIST", 0);
+    list.writeUInt32LE(26, 4);
+    const extended = Buffer.concat([wav.subarray(0, 36), list, wav.subarray(36)]);
+    expect(pcmPayload(extended).equals(pcm)).toBe(true);
+    expect(toPlayableAudio({ data: extended.toString("base64"), mimeType: "audio/wav" }).durationMs).toBe(1_000);
     const joined = concatPcm16([Buffer.alloc(4), Buffer.alloc(4)], 0);
     expect(joined.length).toBe(8);
     const playable = toPlayableAudio({ data: pcm.toString("base64"), mimeType: "audio/pcm" });
