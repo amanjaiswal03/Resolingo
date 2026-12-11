@@ -169,6 +169,47 @@ export function sceneSpeechConfig(input: {
   };
 }
 
+/**
+ * Languages Gemini 3.8 Flash-Lite TTS lists. Swedish is missing, and Lite names
+ * Chinese by script rather than zh-TW, so those two always use Flash.
+ */
+const liteTtsLanguages = new Set<LanguageId>([
+  "ar-EG", "bn-IN", "da-DK", "de-DE", "en-AU", "en-GB", "en-US", "es-ES", "es-MX", "fil-PH", "fr-CA",
+  "fr-FR", "gu-IN", "hi-IN", "id-ID", "it-IT", "ja-JP", "kn-IN", "ko-KR", "ml-IN", "ms-MY", "nb-NO",
+  "pa-IN", "pl-PL", "pt-BR", "pt-PT", "ru-RU", "ta-IN", "tr-TR", "vi-VN",
+]);
+
+export type TtsTier = "flash" | "lite";
+
+/**
+ * Flash for anything the learner is meant to copy: the target language, the
+ * two-voice dialogues, and phrase previews. Lite, which is cheaper and built for
+ * low latency, for the tutor speaking the learner's own language: narration,
+ * explanations, recaps, and the spoken feedback after an answer.
+ */
+export function ttsTierFor(input: {
+  speaker: LessonSpeaker;
+  language: LanguageId;
+  targetLanguage: LanguageId;
+  purpose: "lesson" | "feedback" | "preview";
+}): TtsTier {
+  if (input.purpose === "preview") return "flash";
+  if (input.speaker !== "teacher") return "flash";
+  if (!liteTtsLanguages.has(input.language)) return "flash";
+  if (input.purpose === "feedback") return "lite";
+  return input.language === input.targetLanguage ? "flash" : "lite";
+}
+
+/**
+ * Models to try, in order, before Cloud TTS. A Lite line that fails or runs long
+ * is tried once on Flash, so the Gemini voice is kept whenever either model works.
+ */
+export function ttsModelChain(tier: TtsTier, flash: string, lite: string): string[] {
+  const liteModel = lite.trim();
+  if (tier === "flash" || !liteModel || liteModel.toLowerCase() === "off" || liteModel === flash) return [flash];
+  return [liteModel, flash];
+}
+
 export function cacheObjectPath(material: string, extension: "wav" | "mp3"): string {
   const hash = createHash("sha256").update(material).digest("hex");
   return `tts-cache/${hash}.${extension}`;

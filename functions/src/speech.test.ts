@@ -17,6 +17,8 @@ import {
   roleVoices,
   sceneSpeechRequest,
   toPlayableAudio,
+  ttsModelChain,
+  ttsTierFor,
   wrapPcm16AsWav,
 } from "./speech.js";
 
@@ -379,5 +381,36 @@ describe("PCM wrapping", () => {
     const wav = wrapPcm16AsWav(Buffer.alloc(4));
     const playable = toPlayableAudio({ data: wav.toString("base64"), mimeType: "audio/wav" });
     expect(playable.bytes.equals(wav)).toBe(true);
+  });
+});
+
+describe("Flash or Flash-Lite per line", () => {
+  const lesson = { purpose: "lesson" as const, targetLanguage: "de-DE" as const };
+
+  it("uses Lite for the tutor in the learner's own language and Flash for what they copy", () => {
+    expect(ttsTierFor({ ...lesson, speaker: "teacher", language: "en-US" })).toBe("lite");
+    expect(ttsTierFor({ ...lesson, speaker: "teacher", language: "de-DE" })).toBe("flash");
+    expect(ttsTierFor({ ...lesson, speaker: "speakerA", language: "en-US" })).toBe("flash");
+    expect(ttsTierFor({ ...lesson, speaker: "speakerB", language: "de-DE" })).toBe("flash");
+  });
+
+  it("uses Lite for answer feedback and Flash for phrase previews", () => {
+    expect(ttsTierFor({ purpose: "feedback", speaker: "teacher", language: "hi-IN", targetLanguage: "hi-IN" })).toBe("lite");
+    expect(ttsTierFor({ purpose: "preview", speaker: "teacher", language: "en-US", targetLanguage: "de-DE" })).toBe("flash");
+  });
+
+  it("keeps languages Lite does not list on Flash", () => {
+    expect(ttsTierFor({ ...lesson, speaker: "teacher", language: "sv-SE" })).toBe("flash");
+    expect(ttsTierFor({ ...lesson, speaker: "teacher", language: "zh-TW" })).toBe("flash");
+    expect(ttsTierFor({ purpose: "feedback", speaker: "teacher", language: "sv-SE", targetLanguage: "sv-SE" })).toBe("flash");
+  });
+
+  it("tries Lite first, then Flash, and can switch Lite off", () => {
+    const flash = "gemini-3.8-flash-tts";
+    const lite = "gemini-3.8-flash-lite-tts";
+    expect(ttsModelChain("lite", flash, lite)).toEqual([lite, flash]);
+    expect(ttsModelChain("flash", flash, lite)).toEqual([flash]);
+    expect(ttsModelChain("lite", flash, "off")).toEqual([flash]);
+    expect(ttsModelChain("lite", flash, flash)).toEqual([flash]);
   });
 });
