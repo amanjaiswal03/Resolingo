@@ -2,6 +2,7 @@ import { FinishReason, HarmBlockThreshold, HarmCategory } from "@google/genai";
 import { germanCurriculum } from "@resolingo/shared";
 import { describe, expect, it, vi } from "vitest";
 import { generateLessonContent, lessonGenerationConfig, type LessonModelClient } from "./gemini.js";
+import { PIECE_CHECK_INSTRUCTION } from "./piece-meanings.js";
 
 function lesson(topic: string) {
   return {
@@ -24,6 +25,8 @@ function client(responses: Array<{ text?: string; blocked?: boolean }>): LessonM
   return {
     contents,
     generateContent: vi.fn(async (request) => {
+      // The piece meaning check is its own small call; these tests only follow lesson attempts.
+      if (request.config.systemInstruction === PIECE_CHECK_INSTRUCTION) return { text: "{\"items\": []}", candidates: [{ finishReason: FinishReason.STOP }] };
       contents.push(typeof request.contents === "string" ? request.contents : JSON.stringify(request.contents));
       const next = responses[contents.length - 1] ?? { text: "" };
       if (next.blocked) {
