@@ -49,11 +49,18 @@ import {
   type PimsleurPhrase,
 } from "@resolingo/shared";
 import { logger } from "firebase-functions";
+import { checkPieceMeanings } from "./piece-meanings.js";
 import { DEFAULT_GEMINI_LESSON_MODEL, DEFAULT_GEMINI_LOCATION, GEMINI_LESSON_MODEL, GEMINI_LOCATION } from "./config.js";
 import { lessonPrompt } from "./prompts.js";
 
 /** Shared by every lesson type: teaching lines never bring in target words the lesson does not teach. */
 const ON_SCRIPT = "Stay on this lesson's script. A note, gloss, cue, tip, or chunk only quotes target-language words that appear in this lesson's own lines, and a chunk is cut word for word from its line. Never add an extra example, word, or phrase from another topic. This is an audio-only lesson heard with the screen off, so no line mentions a video, clip, picture, screen, page, subtitles, clicking, or writing things down, unless the lesson's own situation is about that thing. Every sentence serves this lesson's situation and helps the learner understand or say its lines.";
+
+/**
+ * A chunk's translation is what those target words mean on their own. Word order differs between
+ * languages, so the end of a sentence's translation is usually not the meaning of the end of the sentence.
+ */
+export const PIECE_MEANING = "A chunk's translation is what those exact target words mean on their own, as the learner would understand them. Never copy the end of the full sentence's translation: word order differs between languages, so the last words of a sentence rarely match the last words of its translation. For German Wie viel kostet das Buch? (How much is the book?), the chunk kostet das Buch means the book costs, not is the book. Every content word in the chunk, especially its verb, appears in its translation, and the translation adds no word the chunk does not contain.";
 
 const REVIEW_VOCABULARY = `Also return vocabulary for later flashcards: up to 12 individual words already spoken in the new material. Each text is exactly one target-language word, copied in the form spoken. For nouns give just the noun, without a separate article. Leave out phrases, sentences, excerpted syllables, names, and filler. Translation gives the meaning of this word alone in context. For example Kaffee means coffee, even when the line was Einen Kaffee, bitte. Never give the full line's translation for a word extracted from it. Each entry includes category, one of these IDs: ${Object.entries(vocabularyCategoryLabels).map(([id, label]) => `${id} (${label})`).join(", ")}. Group the word by its meaning, independently of the lesson topic. Use other only if none fits, and leave the list short if there are few useful words.`;
 
@@ -78,6 +85,7 @@ const SYSTEM_INSTRUCTION = [
   "Every text or answer field that the learner says is only the target-language words. Never put a gloss or translation in it, such as \"'Das Kind' means 'The child'\", \"Das Kind (the child)\", or quotation marks around the line, and never an inline marker such as [[gloss]] or an English word beside the target word. The meaning goes in translation. The only markup is [[lang:BCP-47]]...[[/lang]].",
   REVIEW_VOCABULARY,
   ON_SCRIPT,
+  PIECE_MEANING,
 ].join(" ");
 
 /** How far a curriculum lesson moves from situations the learner already met, from their strength on the goal. */
@@ -109,6 +117,7 @@ const PHRASE_INSTRUCTION = [
   "Do not drill a literal idiom gloss.",
   "Every text or answer field that the learner says is only the target-language words. Never put a gloss or translation in it, such as \"'Das Kind' means 'The child'\", \"Das Kind (the child)\", or quotation marks around the line, and never an inline marker such as [[gloss]] or an English word beside the target word. The meaning goes in translation. The only markup is [[lang:BCP-47]]...[[/lang]].",
   ON_SCRIPT,
+  PIECE_MEANING,
 ].join(" ");
 
 const GRAMMAR_INSTRUCTION = [
@@ -129,6 +138,7 @@ const GRAMMAR_INSTRUCTION = [
   "Every text or answer field that the learner says is only the target-language words. Never put a gloss or translation in it, such as \"'Das Kind' means 'The child'\", \"Das Kind (the child)\", or quotation marks around the line, and never an inline marker such as [[gloss]] or an English word beside the target word. The meaning goes in translation. The only markup is [[lang:BCP-47]]...[[/lang]].",
   REVIEW_VOCABULARY,
   ON_SCRIPT,
+  PIECE_MEANING,
 ].join(" ");
 
 function reviewVocabulary(value: unknown, lesson: GeneratedLesson, target: LanguageId, native: LanguageId) {
@@ -485,6 +495,11 @@ export async function generateLessonContent(
       });
       continue;
     }
+    // Each buildup piece's meaning is checked on its own, so "kostet das Buch" never means "is the book".
+    await checkPieceMeanings({
+      json, generator, model, nativeLanguage: input.nativeLanguage, targetLanguage: input.targetLanguage,
+      ...(input.type === "phrase" && input.phrase ? { phraseSentence: { text: input.phrase.translation, translation: input.phrase.nativeText } } : {}),
+    });
     if (input.type === "phrase") {
       const phraseLesson = shapePhraseLesson(json, {
         phraseId: input.phrase?.phraseId ?? "",
