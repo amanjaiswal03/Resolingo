@@ -1,5 +1,5 @@
 import type { LanguageId } from "./languages.js";
-import { applyTargetVoices, lessonDisplayText, repairMarkup, visibleLessonText } from "./markup.js";
+import { applyTargetVoices, lessonDisplayText, repairMarkup, speechSpans, visibleLessonText } from "./markup.js";
 import { targetAnswerText, tidyTargetAnswers } from "./answer-text.js";
 import { ConversationSkillSchema, type ConversationSkill } from "./conversation-skills.js";
 import { MAX_LESSON_SEGMENTS, type CefrLevel, type LessonSegment } from "./schemas.js";
@@ -9,7 +9,7 @@ import { line, template, type TeachingKey } from "./teaching.js";
 import { speakingPauseMs } from "./speaking-timing.js";
 import { findKnownPhrase, phraseSimilarity, MAX_WARMUP_REVIEWS } from "./known-phrase.js";
 import { quotesStayTrue } from "./quotes.js";
-import { pieceOfLine, quotesOnScript, targetVocabulary, type TargetVocabulary } from "./on-script.js";
+import { pieceEndsLine, pieceOfLine, quotesOnScript, targetVocabulary, type TargetVocabulary } from "./on-script.js";
 import { LEARNER_PLACEHOLDER } from "./learner-name.js";
 
 /**
@@ -177,13 +177,15 @@ export function presentChunk(chunk: string, phrase: string): string {
  * Last word, then the last two words, then the whole line when it is longer.
  * The final step is always the full phrase, so the buildup ends on the sentence.
  */
-export function buildupChunks(phrase: string, locale = "en-US"): string[] {
+export function buildupChunks(tagged: string, locale = "en-US"): string[] {
+  // Pieces are cut from what is spoken, never from [[lang:…]] markup, or "lang" becomes a piece.
+  const phrase = lessonDisplayText(tagged);
   const raw = backwardChunks(phrase, locale);
   if (raw.length === 0) return [];
   const spoken = raw.map((chunk) => presentChunk(chunk, phrase)).filter(Boolean);
   const full = presentChunk(phrase.trim(), phrase);
   if (!full) return spoken;
-  if (normalizeChunk(spoken[spoken.length - 1] ?? "") === normalizeChunk(full)) return spoken;
+  if (normalizeChunk(spoken[spoken.length - 1] ?? "") === normalizeChunk(full)) return [...spoken.slice(0, -1), full];
   if (spoken.length === 1) return [full];
   return [...spoken.slice(0, -1), full];
 }
@@ -274,17 +276,23 @@ export function drillsAreUnique(segments: LessonSegment[]): boolean {
   return true;
 }
 
-/** Last word (or syllable) first, then a longer ending, then the whole phrase. */
-export function backwardChunks(phrase: string, locale = "en-US"): string[] {
+/**
+ * Endings that grow toward the whole phrase in even steps, then the whole phrase:
+ * "bitte", "Kaffee, bitte", "einen Kaffee, bitte" for a short line, and for a long
+ * one the last third, the last two thirds, then everything, so the final step never
+ * jumps from two words to ten.
+ */
+export function backwardChunks(tagged: string, locale = "en-US"): string[] {
+  const phrase = lessonDisplayText(tagged);
   const segmented = groupBunsetsu(segmentWords(phrase, locale), locale);
   const words = segmented.length > 0 ? segmented : phrase.trim().split(/\s+/u).filter(Boolean);
   if (words.length === 0) return [];
   const joiner = /\s/u.test(phrase) ? " " : "";
   if (words.length > 1) {
-    const chunks: string[] = [];
-    const start = Math.max(0, words.length - MAX_BUILDUP_CHUNKS);
-    for (let index = words.length - 1; index >= start; index -= 1) chunks.push(words.slice(index).join(joiner));
-    return chunks;
+    const steps = Math.min(MAX_BUILDUP_CHUNKS, words.length);
+    const sizes = [...new Set(Array.from({ length: steps }, (_, step) =>
+      Math.max(1, step === steps - 1 ? words.length : Math.floor((words.length * (step + 1)) / steps))))];
+    return sizes.map((size) => endingOf(phrase, words, words.length - size, joiner));
   }
   const word = words[0]!;
   if (word.length < 5) return [word];
@@ -294,6 +302,19 @@ export function backwardChunks(phrase: string, locale = "en-US"): string[] {
   const start = Math.max(0, syllables.length - MAX_BUILDUP_CHUNKS);
   for (let index = syllables.length - 1; index >= start; index -= 1) chunks.push(syllables.slice(index).join(""));
   return chunks;
+}
+
+/** The ending of the phrase from word `start` on, keeping its own commas and spacing. */
+function endingOf(phrase: string, words: string[], start: number, joiner: string): string {
+  let cursor = 0;
+  for (let index = 0; index < start; index += 1) {
+    const at = phrase.indexOf(words[index]!, cursor);
+    if (at < 0) return words.slice(start).join(joiner);
+    cursor = at + words[index]!.length;
+  }
+  const at = phrase.indexOf(words[start]!, cursor);
+  // The line's own full stop or question mark belongs to the whole line, not to a piece.
+  return (at < 0 ? words.slice(start).join(joiner) : phrase.slice(at)).replace(/[\s.!?。！？…]+$/u, "").trim();
 }
 
 function hashSeed(text: string): number {
@@ -921,18 +942,65 @@ function roleplayRoles(
  * step is always the whole line.
  */
 function buildupPieces(phrase: PimsleurPhrase, chunks: ChunkNote[]): ChunkNote[] {
-  const full = normalizeChunk(phrase.text);
-  const provided = chunks.filter((chunk) => chunk.text && normalizeChunk(chunk.text) !== full);
-  if (provided.length > 0) return provided.slice(0, MAX_BUILDUP_CHUNKS - 1);
-  if (spokenWords(phrase).length < 4) return [];
-  return buildupChunks(phrase.text, phrase.language)
+  const full = normalizeChunk(lessonDisplayText(phrase.text));
+  const words = spokenWords(phrase).length;
+  const size = (piece: ChunkNote) => spokenWords({ ...phrase, text: piece.text }).length;
+  // A backward buildup only works when every piece is an ending of the line, shortest first.
+  // A piece from the middle ("einen Kaffee" of "Ich möchte einen Kaffee, bitte") breaks the chain.
+  const endings = chunks
+    .filter((chunk) => chunk.text && normalizeChunk(lessonDisplayText(chunk.text)) !== full && pieceEndsLine(chunk.text, phrase.text, phrase.language))
+    .filter((chunk, index, list) => list.findIndex((other) => normalizeChunk(other.text) === normalizeChunk(chunk.text)) === index)
+    .sort((left, right) => size(left) - size(right));
+  const provided = evenlySpaced(endings, words, size);
+  if (words < 4 && provided.length === 0) return [];
+  const automatic = buildupChunks(phrase.text, phrase.language)
     .filter((part) => normalizeChunk(part) !== full)
     .slice(0, MAX_BUILDUP_CHUNKS - 1)
-    .map((part) => ({ text: part }));
+    .map((part): ChunkNote => ({ text: part }));
+  if (provided.length === 0) return automatic;
+  // The model's pieces carry meanings, so they stay. When they leave a big last jump to the
+  // whole line, such as "bitte" and then all ten words, an automatic longer ending fills it.
+  const longest = size(provided[provided.length - 1]!);
+  if (provided.length < MAX_BUILDUP_CHUNKS - 1 && words - longest > Math.max(3, Math.ceil(words / 2))) {
+    const bridge = automatic.find((part) => size(part) > longest && size(part) < words);
+    if (bridge) return [...provided, bridge];
+  }
+  return provided;
+}
+
+/**
+ * At most two pieces, picked so the steps toward the whole line are as even as the
+ * model's pieces allow: for five words, "der Bahnhof" and "ist der Bahnhof" rather
+ * than "Bahnhof" and "der Bahnhof" followed by a jump to all five.
+ */
+export function evenlySpaced<T>(pieces: T[], words: number, size: (piece: T) => number): T[] {
+  const keep = MAX_BUILDUP_CHUNKS - 1;
+  if (pieces.length <= keep) return pieces;
+  const picked: T[] = [];
+  for (let step = 1; step <= keep; step += 1) {
+    const target = (words * step) / (keep + 1);
+    const best = pieces
+      .filter((piece) => !picked.includes(piece) && (picked.length === 0 || size(piece) > size(picked[picked.length - 1]!)))
+      .sort((left, right) => Math.abs(size(left) - target) - Math.abs(size(right) - target) || size(left) - size(right))[0];
+    if (best) picked.push(best);
+  }
+  return picked.sort((left, right) => size(left) - size(right));
 }
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * A line the model wrapped in its own language, such as a German turn written as
+ * [[lang:de-DE]]Ich möchte…[[/lang]], needs no tags. Left in, the markup is cut into
+ * buildup pieces and matched as words. A line that switches language keeps its tags.
+ */
+export function withoutOwnLanguageTags(text: string, language: LanguageId): string {
+  if (!text.includes("[[")) return text;
+  const spans = speechSpans(text, language);
+  if (spans.length === 0 || spans.some((span) => span.language !== language)) return text;
+  return lessonDisplayText(text) || text;
 }
 
 function lineFrom(value: unknown, names: SpeakerNames, fallbackLanguage: LanguageId, allowed: readonly LanguageId[]): PimsleurLine | null {
@@ -943,10 +1011,11 @@ function lineFrom(value: unknown, names: SpeakerNames, fallbackLanguage: Languag
   const translation = textOf(record.translation ?? record.native);
   const transliteration = textOf(record.transliteration);
   const language = languageOf(record.language, fallbackLanguage, allowed);
+  const spoken = withoutOwnLanguageTags(text, language);
   return {
     speaker: speakerOf(record.speaker, names),
     // A turn is only the target words, never "'Das Kind' means 'The child'".
-    text: language === fallbackLanguage ? targetAnswerText(text, { translation, language }) : text,
+    text: language === fallbackLanguage ? targetAnswerText(spoken, { translation, language }) : spoken,
     language,
     ...(translation ? { translation } : {}),
     ...(transliteration ? { transliteration } : {}),
@@ -1007,7 +1076,7 @@ function drillPlan(phrase: PimsleurPhrase, names: SpeakerNames): { phrase: Pimsl
   const provided = (phrase.chunks ?? [])
     .map((note) => ({
       ...note,
-      text: presentChunk(stripVocatives(note.text, names), text),
+      text: presentChunk(stripVocatives(withoutOwnLanguageTags(note.text, phrase.language), names), text),
     }))
     .filter((note) => note.text && !isEmptyDrill(note.text, names) && !mentionsName(note.text, names) && normalizeChunk(note.text) !== full
       // A piece the model made up, rather than cut from this line, would be drilled out of nowhere.

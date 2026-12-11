@@ -353,6 +353,33 @@ describe("grammar lessons", () => {
     expect(firstTriesFollowModels(a1) && firstTriesFollowModels(c1)).toBe(true);
     expect(grammarPromptsAreClear(a1) && grammarPromptsAreClear(c1)).toBe(true);
   });
+  it("never cuts \"lang\" markup into pieces and drops a piece from the middle of the sentence", () => {
+    const topic = grammarTopics("de-DE", "A2").find((item) => item.id === "de-modals")!;
+    const source = {
+      title: "Modal verbs",
+      goal: "Say what you have to do.",
+      // The model wrapped the whole sentence in its own language, and gave a piece from the middle.
+      hook: {
+        text: "[[lang:de-DE]]Ich muss heute lange arbeiten.[[/lang]]", translation: "I have to work late today.",
+        chunks: [{ text: "Ich muss", translation: "I must" }],
+      },
+      examples: [
+        { text: "[[lang:de-DE]]Du musst morgen sehr früh aufstehen.[[/lang]]", translation: "You have to get up very early tomorrow." },
+        { text: "Er kann sehr gut kochen.", translation: "He can cook very well." },
+        { text: "Wir wollen ins Kino gehen.", translation: "We want to go to the cinema." },
+      ],
+      noticeCue: "Where does the second verb go?",
+      notice: "The second verb goes to the end.",
+      rule: "The modal is second and the other verb goes to the end.",
+      drills: [{ answer: "Sie kann gut schwimmen.", translation: "She can swim well." }],
+    };
+    const a2 = shapeGrammarLesson(source, { topic, level: "A2", nativeLanguage: "en-US", targetLanguage: "de-DE" })!.segments;
+    const pieces = a2.filter((segment) => segment.phase === "buildup" && segment.kind === "drill").map((segment) => segment.text);
+    expect(pieces.length).toBeGreaterThan(0);
+    expect(pieces.join(" ")).not.toMatch(/\blang\b|\[\[/u);
+    expect(pieces).not.toContain("Ich muss");
+    expect(pieces.slice(0, 2)).toEqual(["arbeiten", "heute lange arbeiten"]);
+  });
   it("breaks long sentences into pieces from the end at lower levels, says and explains each piece, and skips pieces at B2", () => {
     const topic = grammarTopics("de-DE", "A2").find((item) => item.id === "de-modals")!;
     const source = {

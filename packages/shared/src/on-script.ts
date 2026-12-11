@@ -77,6 +77,22 @@ export function quotesOnScript(note: string, vocabulary: TargetVocabulary): bool
   return offScriptWords(note, vocabulary).length === 0;
 }
 
+/**
+ * A backward-buildup piece ends where its line ends, such as "einen Kaffee, bitte"
+ * for "Ich möchte einen Kaffee, bitte", so each step grows toward the whole line.
+ */
+export function pieceEndsLine(piece: string, lineText: string, language: LanguageId): boolean {
+  if (UNSPACED.test(language)) {
+    const part = compact(piece, language);
+    return part.length > 0 && compact(lineText, language).endsWith(part);
+  }
+  const part = wordsOf(piece, language);
+  const whole = wordsOf(lineText, language);
+  if (part.length === 0 || part.length > whole.length) return false;
+  const start = whole.length - part.length;
+  return part.every((word, offset) => whole[start + offset] === word);
+}
+
 /** A buildup piece is a run of consecutive words taken from its own line. */
 export function pieceOfLine(piece: string, lineText: string, language: LanguageId): boolean {
   if (UNSPACED.test(language)) {

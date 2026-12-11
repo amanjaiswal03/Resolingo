@@ -4,8 +4,8 @@ import type { LanguageId } from "./languages.js";
 import type { CefrLevel } from "./schemas.js";
 import { applyTargetVoices, lessonDisplayText, repairMarkup, speechSpans, visibleLessonText } from "./markup.js";
 import { targetAnswerText, tidyTargetAnswers } from "./answer-text.js";
-import { buildupChunks, conversationPacing, MAX_BUILDUP_CHUNKS, presentChunk, scheduleReviewSlots } from "./pimsleur.js";
-import { pieceOfLine } from "./on-script.js";
+import { buildupChunks, conversationPacing, evenlySpaced, MAX_BUILDUP_CHUNKS, presentChunk, scheduleReviewSlots, withoutOwnLanguageTags } from "./pimsleur.js";
+import { pieceEndsLine } from "./on-script.js";
 import { MAX_WARMUP_REVIEWS } from "./review.js";
 import { quotesStayTrue } from "./quotes.js";
 import { segmentWords, splitSentences } from "./segment.js";
@@ -359,9 +359,10 @@ function disambiguateNative(translation: string, answer: string, language: strin
 }
 
 /**
- * The model's pieces for a sentence, in its order (from the end toward the
- * whole line). A piece that is not cut word for word from its own sentence,
- * or that is the whole sentence, is dropped.
+ * The model's pieces for a sentence, shortest first, growing toward the whole
+ * line. A piece that is not an ending of its own sentence (cut word for word
+ * from the end), or that is the whole sentence, is dropped: a piece from the
+ * middle breaks the build-up. At most two are kept, as evenly spaced as possible.
  */
 function piecesFrom(value: unknown, text: string, language: LanguageId | undefined): Piece[] {
   if (!Array.isArray(value) || !language) return [];
@@ -370,21 +371,24 @@ function piecesFrom(value: unknown, text: string, language: LanguageId | undefin
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
-    const piece = presentChunk(textOf(record.text ?? record.chunk), text);
+    const piece = presentChunk(withoutOwnLanguageTags(textOf(record.text ?? record.chunk), language), text);
     const translation = textOf(record.translation);
-    if (!piece || spokenKey(piece) === whole || !pieceOfLine(piece, text, language)) continue;
+    if (!piece || spokenKey(piece) === whole || !pieceEndsLine(piece, text, language)) continue;
     if (pieces.some((other) => spokenKey(other.text) === spokenKey(piece))) continue;
     pieces.push({ text: piece.slice(0, 120), ...(translation ? { translation: translation.slice(0, 160) } : {}) });
-    if (pieces.length >= MAX_BUILDUP_CHUNKS - 1) break;
   }
-  return pieces;
+  const size = (piece: Piece) => segmentWords(lessonDisplayText(piece.text), language).length;
+  pieces.sort((left, right) => size(left) - size(right));
+  return evenlySpaced(pieces, segmentWords(lessonDisplayText(text), language).length, size);
 }
 
 function exampleFrom(value: unknown, language?: LanguageId): Example | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   const translation = textOf(record.translation ?? record.meaning ?? record.native);
-  const text = targetAnswerText(textOf(record.text ?? record.answer ?? record.target), { translation });
+  const raw = textOf(record.text ?? record.answer ?? record.target);
+  // A sentence wrapped only in its own language needs no tags; left in, they end up in pieces and keys.
+  const text = targetAnswerText(language ? withoutOwnLanguageTags(raw, language) : raw, { translation });
   if (!text || !translation) return null;
   const chunks = piecesFrom(record.chunks, text, language);
   return { text: text.slice(0, 240), translation: translation.slice(0, 240), ...(chunks.length > 0 ? { chunks } : {}) };
