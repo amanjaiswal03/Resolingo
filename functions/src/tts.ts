@@ -2,7 +2,7 @@ import textToSpeech, { protos } from "@google-cloud/text-to-speech";
 import { GoogleGenAI } from "@google/genai";
 import { speechSpans, type LanguageId, type LessonSegment, type SpeakerNames } from "@resolingo/shared";
 import { logger } from "firebase-functions";
-import { GEMINI_TTS_LOCATION, GEMINI_TTS_MODEL, TTS_VOICE_TIER } from "./config.js";
+import { DEFAULT_GEMINI_TTS_MODEL, GEMINI_TTS_LOCATION, GEMINI_TTS_MODEL, TTS_VOICE_TIER } from "./config.js";
 import { bucket } from "./firebase.js";
 import { vertexProjectId } from "./gemini.js";
 import {
@@ -123,7 +123,7 @@ function httpStatusOf(error: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
-async function geminiInline(request: { model: string; contents: string; config: ReturnType<typeof geminiSpeechRequest>["config"] }): Promise<{ data: string; mimeType?: string }> {
+async function geminiInline(request: { model: string; contents: ReturnType<typeof geminiSpeechRequest>["contents"]; config: ReturnType<typeof geminiSpeechRequest>["config"] }): Promise<{ data: string; mimeType?: string }> {
   let last: unknown;
   for (let attempt = 0; attempt < GEMINI_ATTEMPTS; attempt += 1) {
     try {
@@ -161,7 +161,7 @@ async function synthesizeWithGemini(input: {
   cloud: () => Promise<{ cachePath: string; durationMs: number }>;
 }): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> {
   const request = geminiSpeechRequest({
-    model: configured(GEMINI_TTS_MODEL.value(), "gemini-3.1-flash-tts-preview"),
+    model: configured(GEMINI_TTS_MODEL.value(), DEFAULT_GEMINI_TTS_MODEL),
     speaker: input.speaker,
     language: input.language,
     text: input.text,
@@ -253,7 +253,7 @@ async function geminiPcm(input: {
   targetLanguage: LanguageId;
 }): Promise<Buffer> {
   const request = geminiSpeechRequest({
-    model: configured(GEMINI_TTS_MODEL.value(), "gemini-3.1-flash-tts-preview"),
+    model: configured(GEMINI_TTS_MODEL.value(), DEFAULT_GEMINI_TTS_MODEL),
     speaker: input.speaker,
     language: input.language,
     text: input.text,
@@ -456,7 +456,7 @@ async function renderChunk(input: {
   targetLanguage: LanguageId;
 }): Promise<{ cachePath: string; durationMs: number; extension: "wav" | "mp3" }> {
   const request = sceneSpeechRequest({
-    model: configured(GEMINI_TTS_MODEL.value(), "gemini-3.1-flash-tts-preview"),
+    model: configured(GEMINI_TTS_MODEL.value(), DEFAULT_GEMINI_TTS_MODEL),
     turns: input.turns,
     names: input.names,
     level: input.level,

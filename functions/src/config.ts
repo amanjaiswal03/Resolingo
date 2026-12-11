@@ -12,16 +12,17 @@ export const GEMINI_LOCATION = defineString("GEMINI_LOCATION", {
   default: DEFAULT_GEMINI_LOCATION,
   description: "Vertex AI location. gemini-3.5-flash-lite is not in europe-west1; eu keeps processing in the EU.",
 });
-export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.1-flash-tts-preview";
-/** Vertex hosts this preview only on the global endpoint, not in europe-west1. */
+/** gemini-3.1-flash-tts-preview is retired on Feb 28, 2027. 3.8 Flash TTS replaces it. */
+export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+/** The global endpoint serves Gemini 3.8 Flash TTS. */
 export const DEFAULT_GEMINI_TTS_LOCATION = "global";
 export const GEMINI_TTS_MODEL = defineString("GEMINI_TTS_MODEL", {
   default: DEFAULT_GEMINI_TTS_MODEL,
-  description: "Vertex speech model. gemini-3.1-flash-tts-preview is the Gemini 3.1 Flash TTS id.",
+  description: "Vertex speech model. gemini-3.8-flash-tts is the Gemini 3.8 Flash TTS id.",
 });
 export const GEMINI_TTS_LOCATION = defineString("GEMINI_TTS_LOCATION", {
   default: DEFAULT_GEMINI_TTS_LOCATION,
-  description: "Vertex location for TTS. gemini-3.1-flash-tts-preview is available on global only.",
+  description: "Vertex location for TTS. global serves gemini-3.8-flash-tts.",
 });
 export const TTS_VOICE_TIER = defineString("TTS_VOICE_TIER", {
   default: "wavenet",
